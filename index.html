@@ -2379,6 +2379,12 @@ function floorBoard(kind) {
     }
   }, { repeat: [2, 2] });
 }
+function blackFloor() {
+  // 夜谈唱片专用：整块纯黑圆地面（不带贴图，避免紫调）
+  const g = interiorFloor(0x121016, 0x0c0a10);
+  g.children[0].material = new THREE.MeshStandardMaterial({ color: 0x111015, roughness: 0.94, metalness: 0 });
+  return g;
+}
 function iFloor(kind, colHex) {
   const g = interiorFloor(colHex, 0x120c08);
   const t = floorBoard(kind);
@@ -2546,7 +2552,7 @@ const STYLES = [
   // ④ 夜谈唱片（新）：深色地毯 + 木条长桌 + 旧木椅 + 黑胶 + 酒瓶 + 相框 + 花器 + 篮
   () => {
     const g = new THREE.Group();
-    g.add(iFloor('rug', 0x1d1822));
+    g.add(blackFloor());
     g.add(softRug(3.2, 2.4, 0x3b2d40));
     fput(g, 'piGalTable', 0.86, -1.24, { h: 0.66 }, 0.06);
     const ch = fput(g, 'piGalChair', -1.02, -0.94, { h: 1.18 }, 0.82);
@@ -3430,10 +3436,10 @@ function fitInner(o) {
   if (rectFlats.length) {
     const f0 = rectFlats[0];
     const span = Math.max(f0.box.max.x - f0.box.min.x, f0.box.max.z - f0.box.min.z);
-    const limR = 0.335 / K0;
+    const limR = 0.352 / K0;
     const rad = Math.min(span * 0.5, limR);
     const om = f0.mesh.material || {};
-    const col = new THREE.Color(0x1d1822);   // 只要黑，不要地毯的紫调
+    const col = new THREE.Color(0x121016);   // 纯黑底盘
     const mat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.96, metalness: 0 });
     const disc = new THREE.Mesh(new THREE.CircleGeometry(rad, 96), mat);
     disc.rotation.x = -Math.PI / 2;
@@ -3444,7 +3450,7 @@ function fitInner(o) {
   // 原本就是圆的地面跟着缩到球壁以内
   flats.filter(f => !isRectFlat(f)).forEach(f => {
     const r = Math.hypot(Math.max(Math.abs(f.box.min.x), Math.abs(f.box.max.x)), Math.max(Math.abs(f.box.min.z), Math.abs(f.box.max.z)));
-    const lim = 0.335 / K0;
+    const lim = 0.352 / K0;
     if (r > lim) { const s = lim / r; f.mesh.scale.x *= s; f.mesh.scale.z *= s; }
   });
   o.k = K0;
