@@ -2671,7 +2671,8 @@ function bust(url) {
 function quotaLeft() { return Date.now() >= LIMIT_UNTIL; }
 
 function noteStatus(res) {
-  if (res && res.status === 429) LIMIT_UNTIL = Date.now() + 15 * 60000;
+  // 这个接口超额时返回的是 405，不是 429，两个都当限流处理
+  if (res && (res.status === 429 || res.status === 405)) LIMIT_UNTIL = Date.now() + 15 * 60000;
 }
 
 /* 读一个端点：单次尝试，不重试，省配额 */
