@@ -2621,9 +2621,14 @@ function replyFor(text) {
   return arr[(Math.random() * arr.length) | 0];
 }
 
-/* ---------- 云端签册：存在一个公共 JSON 文档里，谁打开都能读到别人的签 ---------- */
-const WISH_SRV = 'https://api.restful-api.dev/objects/ff808181a2289a8e01a26036a9c85e4c';
+/* ---------- 云端签册：主端读写 + 备用端镜像 ----------
+   api.restful-api.dev 免费额度是每 IP 每 24 小时 50 次请求，所以：
+   读：本机缓存 10 分钟内不重复打云端；写：主备各写一次，任意一端成功就算没丢。 */
+const WISH_SRV  = 'https://api.restful-api.dev/objects/ff808181a2289a8e01a26036a9c85e4c';
+const WISH_SRV2 = 'https://api.restful-api.dev/objects/ff808181a2289a8e01a2607e5d7e63de';
 const NICK_KEY = 'shiluo_wish_nick';
+const PULL_KEY = 'shiluo_wish_remote';   // 上一次云端读到的签 + 时间，省配额用
+const FRESH_MS = 600000;                 // 十分钟
 
 function wishNick() {
   let v = '';
@@ -2649,6 +2654,8 @@ function wishClean(arr) {
 }
 
 let SERVER_OK = true;
+let LIMIT_UNTIL = 0;    // 撞到 429 就冷却十分钟，别把当天配额白烧
+let PRIMARY_DOWN = false;
 
 async function fetchT(url, opt, ms) {
   const c = new AbortController();
@@ -2657,39 +2664,81 @@ async function fetchT(url, opt, ms) {
   finally { clearTimeout(id); }
 }
 
-/* 读云端的签：超时 8 秒，失败退避重试三次，全挂就返回 null（页面继续用本机缓存） */
-async function wishPull() {
-  for (let i = 0; i < 3; i++) {
-    try {
-      const r = await fetchT(WISH_SRV + '?t=' + Date.now() + '&r=' + i, { cache: 'no-store' }, 8000);
-      if (r.ok) {
-        const j = await r.json();
-        const list = wishClean(j && j.data && j.data.wishes);
-        if (list) { SERVER_OK = true; return list; }
-      }
-    } catch (e) { }
-    await new Promise(s => setTimeout(s, 700 * (i + 1)));
-  }
-  SERVER_OK = false;
-  return null;
+function bust(url) {
+  return url + '?t=' + Date.now() + '&r=' + ((Math.random() * 1e6) | 0);
 }
 
-/* 写回云端：超时 10 秒，失败退避重试三次，失败只落本机，不丢签 */
-async function wishPush(list) {
-  const body = { name: 'shiluo1220wishes', data: { wishes: list } };
-  for (let i = 0; i < 3; i++) {
-    try {
-      const r = await fetchT(WISH_SRV, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body)
-      }, 10000);
-      if (r.ok) { SERVER_OK = true; return true; }
-    } catch (e) { }
-    await new Promise(s => setTimeout(s, 900 * (i + 1)));
+function quotaLeft() { return Date.now() >= LIMIT_UNTIL; }
+
+function noteStatus(res) {
+  if (res && res.status === 429) LIMIT_UNTIL = Date.now() + 15 * 60000;
+}
+
+/* 读一个端点：单次尝试，不重试，省配额 */
+async function readOne(url) {
+  try {
+    const r = await fetchT(bust(url), { cache: 'no-store' }, 6000);
+    noteStatus(r);
+    if (!r.ok) return null;
+    const j = await r.json();
+    return wishClean(j && j.data && j.data.wishes);
+  } catch (e) { return null; }
+}
+
+/* 读：先主端，主端没读到再找备用端 */
+async function wishPull() {
+  if (!quotaLeft()) { SERVER_OK = false; return null; }
+  const main = await readOne(WISH_SRV);
+  if (main) {
+    PRIMARY_DOWN = false; SERVER_OK = true;
+    try { localStorage.setItem(PULL_KEY, JSON.stringify({ ts: Date.now(), list: main })); } catch (e) { }
+    return main;
   }
-  SERVER_OK = false;
-  return false;
+  PRIMARY_DOWN = true;
+  const bak = await readOne(WISH_SRV2);
+  SERVER_OK = !!bak;
+  if (bak) { try { localStorage.setItem(PULL_KEY, JSON.stringify({ ts: Date.now(), list: bak })); } catch (e) { } }
+  return bak;
+}
+
+/* 本机缓存里的上一次云端结果（十分钟内直接用，不打网络） */
+function cachedRemote() {
+  try {
+    const o = JSON.parse(localStorage.getItem(PULL_KEY) || 'null');
+    if (!o || !Array.isArray(o.list)) return null;
+    if (Date.now() - Number(o.ts || 0) > FRESH_MS) return null;
+    return o.list;
+  } catch (e) { return null; }
+}
+
+/* 写一个端点：单次尝试 */
+async function writeOne(url, list) {
+  const body = { name: 'shiluo1220wishes', data: { wishes: list } };
+  try {
+    const r = await fetchT(url, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    }, 8000);
+    noteStatus(r);
+    return !!r.ok;
+  } catch (e) { return false; }
+}
+
+/* 写：主端、备用端各写一次，任意一端成功就算签没丢 */
+async function wishPush(list) {
+  if (!quotaLeft()) { SERVER_OK = false; return false; }
+  const res = await Promise.all([writeOne(WISH_SRV, list), writeOne(WISH_SRV2, list)]);
+  SERVER_OK = res.some(Boolean);
+  if (res[0]) PRIMARY_DOWN = false;
+  if (SERVER_OK) { try { localStorage.setItem(PULL_KEY, JSON.stringify({ ts: Date.now(), list: list })); } catch (e) { } }
+  return SERVER_OK;
+}
+
+/* 主端刚才没读到、但备用端有数据：把整份补回主端，两端重新对齐 */
+function wishHeal(list) {
+  if (!PRIMARY_DOWN || !list || !quotaLeft()) return;
+  writeOne(WISH_SRV, list).then(ok => { if (ok) PRIMARY_DOWN = false; }).catch(() => { });
 }
 
 const WISH_KEY = 'shiluo_wish_tree_v4';   // 换 key：旧的本机测试签不再加载
@@ -2736,9 +2785,18 @@ const Wishes = {
     try { localStorage.setItem(WISH_KEY, JSON.stringify((list || []).filter(x => !x.preset))); } catch (e) { }
   },
   async list() {
+    // 十分钟内读过的云端结果直接用，省下当天的请求额度
+    const cached = cachedRemote();
+    if (cached) {
+      this.cache = wishMerge(cached, this.readMine());
+      this.flush();
+      return this.cache;
+    }
     const remote = await wishPull();
     const mine = this.readMine();
     this.cache = wishMerge(remote || [], mine);
+    // 有一端刚才没读到：把合并后的整份补写回去，两端重新对齐
+    if (remote) wishHeal(remote);
     // 有电的时候顺手把之前没传上去的签补传
     if (remote) this.flush();
     return this.cache;
@@ -2782,16 +2840,23 @@ const Wishes = {
   }
 };
 
-/* 定时兜底：每分钟对一次云端（别人新挂的签能收到，本机没传上去的也会补传） */
-setTimeout(() => {
-  try {
-    setInterval(() => {
-      if (document.hidden) return;
-      Wishes.refresh();
-      Wishes.flush();
-    }, 60000);
-  } catch (e) { }
-}, 4000);
+/* 对账时机：切回页面、打开签册/挂签时各对一次，两分钟内不重复打请求（省配额） */
+let LAST_SYNC = 0;
+function syncSoon(force) {
+  if (document.hidden && !force) return;
+  const now = Date.now();
+  if (!force && now - LAST_SYNC < 120000) return;
+  LAST_SYNC = now;
+  try { Wishes.refresh(); Wishes.flush(); } catch (e) { }
+}
+try {
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) syncSoon(); });
+  document.addEventListener('click', e => {
+    const b = e.target && e.target.closest ? e.target.closest('button') : null;
+    if (b && /签册|挂签/.test(b.textContent || '')) syncSoon();
+  }, true);
+  setTimeout(() => syncSoon(true), 3000);
+} catch (e) { }
 /* ---------- 牌签贴图 ---------- */
 function makeTagTexture(text, name) {
   const cv = document.createElement('canvas');
