@@ -2579,38 +2579,38 @@ const WISH_TREE_SCALE = 0.62;
 const DISPLAY_MAX = 7;                       // 树上最多同时挂几张
 const TREE = { group: null, pivots: [], hit: [], top: 1.6 };
 
-/* 时洛会怎么回 —— 只回网友读者真正留下来那张签 */
+/* 时洛会怎么回 —— 只回网友读者真正留下来那张签（冷话少、嘴硬护短、不接夸） */
 const REPLY_BANK = [
   {
     k: ['生日', '快乐', '生快', 'happy', '生辰', '长大'],
-    v: ['谢谢。蛋糕你们吃了没。', '收到。今天不训练，别催直播。', '谢了。别刷礼物，浪费。']
+    v: ['嗯，谢了。', '生日而已，不用搞这么大。', '蛋糕我自己会切，你别抢。']
   },
   {
     k: ['时神', '厉害', '帅', '强', '粉丝', '喜欢', '爱你', '加油', '支持'],
-    v: ['别夸，夸完下一把就崩。', '这话我截图了。', '菜就多练，别学我。']
+    v: ['别夸，下把就崩。', '厉害？常规赛还行。', '喜欢我可以，别送东西。']
   },
   {
     k: ['队长', '余邃', '久久', '在一起', '磕', 'cp'],
-    v: ['……评论区还是要看的。', '别@他。', '你磕你的，别带我名字。']
+    v: ['……别在这提他。', '他管得比我教练还多。', '看你的，别@他。']
   },
   {
     k: ['赢', '冠军', '决赛', '八强', '夺冠', 'mvp', '第一', '比赛'],
-    v: ['赢了自己看回放。', '八强见。', '别喊加油，吵。']
+    v: ['冠军不是喊出来的。', '回放自己看。', '八强见。']
   },
   {
     k: ['手', '伤', '熬夜', '睡', '身体', '健康', '胃', '累'],
-    v: ['手没事。别听营销号。', '我二十岁，不是八十。', '谢谢，真不用。']
+    v: ['手没事。', '别学营销号说话。', '练完就睡，行了吧。']
   },
   {
     k: ['菜', '垃圾', '滚', '丑', '讨厌', '拉了'],
-    v: ['骂得对，那把是我菜。', 'ID我记住了。', '你行你上。']
+    v: ['骂得对，那把是我菜。', 'ID记下了。', '你上，我看。']
   },
   {
     k: ['抽', '翻牌', '看我', '选我', '求'],
-    v: ['翻了。', '抽你干嘛。', '这条算你运气好。']
+    v: ['翻了。', '抽你干嘛。', '算你运气好。']
   }
 ];
-const REPLY_FALLBACK = ['看到了。', '字太长，看一半。', '下次写短点。', '……留着吧。'];
+const REPLY_FALLBACK = ['看到了。', '字太多，看了半句。', '……挂那儿吧。', '你是谁。'];
 function replyFor(text) {
   const s = (text || '').toLowerCase();
   let hit = null;
@@ -2648,25 +2648,48 @@ function wishClean(arr) {
     }));
 }
 
-async function wishPull() {
-  try {
-    const r = await fetch(WISH_SRV + '?t=' + Date.now(), { cache: 'no-store' });
-    if (!r.ok) return null;
-    const j = await r.json();
-    return wishClean(j && j.data && j.data.wishes);
-  } catch (e) { return null; }
+let SERVER_OK = true;
+
+async function fetchT(url, opt, ms) {
+  const c = new AbortController();
+  const id = setTimeout(() => c.abort(), ms || 8000);
+  try { return await fetch(url, Object.assign({ signal: c.signal }, opt || {})); }
+  finally { clearTimeout(id); }
 }
 
+/* 读云端的签：超时 8 秒，失败退避重试三次，全挂就返回 null（页面继续用本机缓存） */
+async function wishPull() {
+  for (let i = 0; i < 3; i++) {
+    try {
+      const r = await fetchT(WISH_SRV + '?t=' + Date.now() + '&r=' + i, { cache: 'no-store' }, 8000);
+      if (r.ok) {
+        const j = await r.json();
+        const list = wishClean(j && j.data && j.data.wishes);
+        if (list) { SERVER_OK = true; return list; }
+      }
+    } catch (e) { }
+    await new Promise(s => setTimeout(s, 700 * (i + 1)));
+  }
+  SERVER_OK = false;
+  return null;
+}
+
+/* 写回云端：超时 10 秒，失败退避重试三次，失败只落本机，不丢签 */
 async function wishPush(list) {
-  try {
-    const body = { name: 'shiluo1220wishes', data: { wishes: list } };
-    const r = await fetch(WISH_SRV, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
-    });
-    return r.ok;
-  } catch (e) { return false; }
+  const body = { name: 'shiluo1220wishes', data: { wishes: list } };
+  for (let i = 0; i < 3; i++) {
+    try {
+      const r = await fetchT(WISH_SRV, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      }, 10000);
+      if (r.ok) { SERVER_OK = true; return true; }
+    } catch (e) { }
+    await new Promise(s => setTimeout(s, 900 * (i + 1)));
+  }
+  SERVER_OK = false;
+  return false;
 }
 
 const WISH_KEY = 'shiluo_wish_tree_v4';   // 换 key：旧的本机测试签不再加载
@@ -2705,36 +2728,70 @@ function wishMerge(remote, mine) {
 
 const Wishes = {
   cache: [],
+  readMine() {
+    try { const raw = localStorage.getItem(WISH_KEY); return raw ? (JSON.parse(raw) || []) : []; }
+    catch (e) { return []; }
+  },
+  writeMine(list) {
+    try { localStorage.setItem(WISH_KEY, JSON.stringify((list || []).filter(x => !x.preset))); } catch (e) { }
+  },
   async list() {
     const remote = await wishPull();
-    let mine = [];
-    try { const raw = localStorage.getItem(WISH_KEY); if (raw) mine = JSON.parse(raw) || []; } catch (e) { }
+    const mine = this.readMine();
     this.cache = wishMerge(remote || [], mine);
+    // 有电的时候顺手把之前没传上去的签补传
+    if (remote) this.flush();
     return this.cache;
   },
   async add(w) {
     this.cache.push(w);
-    try { localStorage.setItem(WISH_KEY, JSON.stringify(this.cache.filter(x => !x.preset))); } catch (e) { }
-    // 先取一次云端最新，再把自己的加进去整份写回，避免覆盖别人刚挂的
+    const mine = this.readMine();
+    mine.push(Object.assign({}, w, { pending: true }));
+    this.writeMine(mine);
+    // 先取云端最新再整份写回，避免盖掉别人刚挂的
     const remote = (await wishPull()) || [];
     const merged = remote.slice();
     if (!merged.some(x => x.id === w.id) && !merged.some(x => x.text === w.text && x.name === w.name)) merged.push(w);
     const ok = await wishPush(merged);
     if (ok) {
-      try { localStorage.setItem(WISH_KEY, JSON.stringify(this.cache.filter(x => !x.preset))); } catch (e) { }
+      const m2 = this.readMine().map(x => Object.assign({}, x, { pending: false }));
+      this.writeMine(m2);
     }
+    return ok;
+  },
+  /* 把本机 pending 的签补传上去；云端挂了就等下一轮 */
+  async flush() {
+    const mine = this.readMine();
+    const pend = mine.filter(x => x.pending);
+    if (!pend.length) return true;
+    const remote = (await wishPull()) || [];
+    const merged = remote.slice();
+    pend.forEach(w => {
+      if (!merged.some(x => x.id === w.id) && !merged.some(x => x.text === w.text && x.name === w.name)) merged.push(w);
+    });
+    const ok = await wishPush(merged);
+    if (ok) this.writeMine(mine.map(x => Object.assign({}, x, { pending: false })));
     return ok;
   },
   async refresh() {
     const remote = await wishPull();
     if (!remote) return false;
-    let mine = [];
-    try { const raw = localStorage.getItem(WISH_KEY); if (raw) mine = JSON.parse(raw) || []; } catch (e) { }
+    const mine = this.readMine();
     this.cache = wishMerge(remote, mine);
     return true;
   }
 };
 
+/* 定时兜底：每分钟对一次云端（别人新挂的签能收到，本机没传上去的也会补传） */
+setTimeout(() => {
+  try {
+    setInterval(() => {
+      if (document.hidden) return;
+      Wishes.refresh();
+      Wishes.flush();
+    }, 60000);
+  } catch (e) { }
+}, 4000);
 /* ---------- 牌签贴图 ---------- */
 function makeTagTexture(text, name) {
   const cv = document.createElement('canvas');
