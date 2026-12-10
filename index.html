@@ -3422,11 +3422,15 @@ function fitInner(o) {
   g.updateMatrixWorld(true);
 
   // 地板、地毯缩到球壁以内，别撑出玻璃
-  // 地面、地毯保持场景原本的样子（含原来的方形地毯和颜色），只把尺寸限制在球壁以内
+  // 地面保持原样（颜色、材质都不动）；地毯尺寸略收一点，让下面的圆形底座露出一圈边
+  const isRectFlat = f => { const a = (f.box.max.x - f.box.min.x) / Math.max(1e-6, f.box.max.z - f.box.min.z); return (a > 1.12 || a < 0.89); };
   flats.forEach(f => {
     const r = Math.hypot(Math.max(Math.abs(f.box.min.x), Math.abs(f.box.max.x)), Math.max(Math.abs(f.box.min.z), Math.abs(f.box.max.z)));
     const lim = 0.352 / K0;
-    if (r > lim) { const s = lim / r; f.mesh.scale.x *= s; f.mesh.scale.z *= s; }
+    let s = 1;
+    if (r > lim) s = lim / r;
+    if (isRectFlat(f)) s *= 0.8;
+    if (s < 1) { f.mesh.scale.x *= s; f.mesh.scale.z *= s; }
   });
   o.k = K0;
 }
