@@ -257,11 +257,13 @@
       <button data-toggle="edge">底盘灯</button>
       <button data-toggle="room">房间灯</button>
       <button data-toggle="anim">人物动作</button>
+      <button data-toggle="amb">环境音</button>
     </div>
     <div class="grp" data-lab="球内场景">
-      <button data-style="0">生日客厅</button>
-      <button data-style="1">雪夜书房</button>
-      <button data-style="2">夜谈唱片</button>
+      <button data-style="0">生日小屋</button>
+      <button data-style="1">生日客厅</button>
+      <button data-style="2">雪夜书房</button>
+      <button data-style="3">夜谈唱片</button>
     </div>
     <div class="grp" data-lab="球内特效">
       <button data-fx="snow">雪</button>
@@ -282,6 +284,7 @@
       <button id="cardBtn">拿卡片</button>
       <button id="editBtn">改字</button>
       <button id="immBtn">球特写</button>
+      <button id="immOrbitBtn">球环绕</button>
       <button id="immTreeBtn">树特写</button>
       <button id="immReplyBtn">回签特写</button>
     </div>
@@ -2471,12 +2474,36 @@ function vinyl(parent, x, z, yBase) {
 }
 
 const STYLES = [
+  // ① 生日小屋（早期版本回归）：书架 + 布沙发 + 蛋糕桌 + 小茶几 + 礼物 + 绿植 + 气球
+  () => {
+    const g = new THREE.Group();
+    g.add(iFloor('plank', 0x63452e));
+    g.add(softRug(3.1, 2.4, 0x7a4a45));
+    fput(g, 'piShelf', -1.70, 1.30, { h: 1.52 }, 0.62);
+    fput(g, 'piSofa', -1.30, -1.28, { w: 2.10 }, 0.42);
+    const tea = fput(g, 'piSmallTable', -0.42, -0.30, { h: 0.44 }, 0.22);
+    if (tea) put(tea, 'piBooks', 0.05, 0.03, { w: 0.34 }, 0.5, 0.44);
+    fput(g, 'piBooks', 0.02, -0.72, { w: 0.42 }, 0.35);
+    fput(g, 'piPlant', 1.78, -1.02, { h: 1.00 }, -0.40);
+    fput(g, 'piPot', 1.30, 1.58, { h: 0.42 }, 0.30);
+    fput(g, 'piDuck', 0.92, 1.04, { w: 0.15 }, 0.40);
+    giftBox(g, -2.10, 0.58, 0.30, 0xd2564e);
+    giftBox(g, -1.72, 0.98, 0.24, 0xe0ac58);
+    giftBox(g, 2.06, 0.42, 0.26, 0x5b7fa8);
+    balloons(g, [[-0.60, 1.66], [0.20, 1.88], [1.86, 1.66]]);
+    const tbl = fput(g, 'roundTable', 1.28, 0.36, { h: 0.48 }, -0.20);
+    const cake = makeCake(0.9);
+    cake.position.set(1.28, 0.48, 0.36);
+    g.add(cake);
+    return { group: g, candles: [cake], lamp: null, lights: [] };
+  },
   // ② 生日客厅（新）：木地板弧墙 + 布面沙发 + 真蛋糕 + 礼物堆 + 气球
   () => {
     const g = new THREE.Group();
     g.add(iFloor('plank', 0x3a2718));
     g.add(softRug(3.3, 2.5, 0x6b4636));
     fput(g, 'piSofa', -0.18, -1.32, { w: 2.30 }, 0.02);
+    fput(g, 'piShelf', -1.62, -1.16, { h: 1.44 }, 0.10);
     fput(g, 'piBooks', -1.62, -0.92, { w: 0.52 }, 0.55);
     fput(g, 'piFrame2', 1.80, -0.62, { h: 0.62 }, -0.55);
     fput(g, 'piPlant', 1.82, 1.02, { h: 1.02 }, 0.7);
@@ -2547,68 +2574,38 @@ const WISH_TREE_SCALE = 0.62;
 const DISPLAY_MAX = 7;                       // 树上最多同时挂几张
 const TREE = { group: null, pivots: [], hit: [], top: 1.6 };
 
-/* 时洛会怎么回 — 按签上写的内容分支，不是随机乱回 */
+/* 时洛会怎么回 —— 只回网友读者真正留下来那张签 */
 const REPLY_BANK = [
   {
-    k: ['生日', '快乐', '生快', '海皮', '生辰', '长大', 'happy'],
-    v: [
-      '……嗯。生日这种事，也就你们记得比我自己清楚。',
-      '行，收下了。蛋糕别买太甜的，我不吃。',
-      '生日许愿这种东西，我一年就配合一次。',
-      '别搞得全队都来跟我说这句，听着像散伙。'
-    ]
+    k: ['生日', '快乐', '生快', 'happy', '生辰', '长大'],
+    v: ['谢谢。蛋糕你们吃了没。', '收到。今天不训练，别催直播。', '谢了。别刷礼物，浪费。']
   },
   {
-    k: ['队长', '余邃', '久久', '幸福', '在一起', '白头', '长长久'],
-    v: [
-      '……别提他。提了他今晚能笑到睡不着。',
-      '幸福久久？你先把"久久"两个字写正。',
-      '这事我们自己知道就行，不用挂在树上给人看。',
-      '队长归队长。这句我当没看见。'
-    ]
+    k: ['时神', '厉害', '帅', '强', '粉丝', '喜欢', '爱你', '加油', '支持'],
+    v: ['别夸，夸完下一把就崩。', '这话我截图了。', '菜就多练，别学我。']
   },
   {
-    k: ['赢', '冠军', '决赛', '比赛', '夺冠', 'mvp', '第一', '拿奖', '出线'],
-    v: [
-      '赢这种事，什么时候靠过许愿。',
-      '别写"加油"，听着像你还不太信我。',
-      '决赛我会去。奖杯比蜡烛好吹。',
-      '下一场不用替我许，坐底下看着就行。'
-    ]
+    k: ['队长', '余邃', '久久', '在一起', '磕', 'cp'],
+    v: ['……评论区还是要看的。', '别@他。', '你磕你的，别带我名字。']
   },
   {
-    k: ['睡', '熬夜', '早点', '休息', '身体', '健康', '烟', '眼睛', '耳朵', '手'],
-    v: [
-      '我睡不睡，跟你许不许愿没关系。……但今天早点关灯。',
-      '知道了。这句我记一下。',
-      '少管我，多管你自己。'
-    ]
+    k: ['赢', '冠军', '决赛', '八强', '夺冠', 'mvp', '第一', '比赛'],
+    v: ['赢了自己看回放。', '八强见。', '别喊加油，吵。']
   },
   {
-    k: ['粉丝', '喜欢', '支持', '永远', '爱', '来看', '应援'],
-    v: [
-      '来了就坐在底下，别喊我名儿。',
-      '喜欢就喜欢，别写在签上，我看见了。',
-      '……谢谢。这句我只说一次。'
-    ]
+    k: ['手', '伤', '熬夜', '睡', '身体', '健康', '胃', '累'],
+    v: ['手没事。别听营销号。', '我二十岁，不是八十。', '谢谢，真不用。']
   },
   {
-    k: ['蛋糕', '蜡烛', '许愿', '礼物', '切'],
-    v: [
-      '蜡烛我自己吹，不用帮忙。',
-      '蛋糕别切歪，我不吃边角。',
-      '许愿的时候别说话，我在想事。'
-    ]
+    k: ['菜', '垃圾', '滚', '丑', '讨厌', '拉了'],
+    v: ['骂得对，那把是我菜。', 'ID我记住了。', '你行你上。']
+  },
+  {
+    k: ['抽', '翻牌', '看我', '选我', '求'],
+    v: ['翻了。', '抽你干嘛。', '这条算你运气好。']
   }
 ];
-const REPLY_FALLBACK = [
-  '……字写得还行。别写那么多，看着累。',
-  '愿望收下了。谢就不说了。',
-  '挂这儿吧，我出门就看得见。',
-  '许愿这种东西……你真信啊。我信。',
-  '写得这么软，跟谁学的。',
-  '灯先别关，我还没看完。'
-];
+const REPLY_FALLBACK = ['看到了。', '字太长，看一半。', '下次写短点。', '……留着吧。'];
 function replyFor(text) {
   const s = (text || '').toLowerCase();
   let hit = null;
@@ -2623,43 +2620,20 @@ function replyFor(text) {
    GET  <WISH_API>/wishes   取全部；POST <WISH_API>/wishes 挂一条
 ------------------------------------------------------------ */
 const WISH_API = '';
-const WISH_KEY = 'shiluo_wish_tree_v2';
+const WISH_KEY = 'shiluo_wish_tree_v3';
 
-/* 签池：真实许愿多集中在「生日快乐 / 比赛要赢 / 和队长幸福」，先铺满几百张 */
+/* 树上预置签：只有队内三张，各写各的，不排版 */
 function seedWishes() {
-  const texts = [
-    '生日快乐，时神', '生日快乐！时洛', '时洛生日快乐', '生快，别一个人吃蛋糕',
-    '和队长幸福久久', '和余邃队长长长久久', '祝你和队长幸福', '要一直在一起啊',
-    '下一场一定要赢', '今年拿冠军', '决赛等你', '拿个 MVP 回来',
-    '生日快乐，比赛也要赢', '生日快乐，和队长好好过', '生日快乐，别再熬夜了',
-    '少抽烟，多睡觉', '手别再抖了', '别一个人扛着', '灯留一盏就行',
-    '想看你决赛笑一次', '别再把自己关在训练室', '想看你留在这个赛场久一点',
-    '生日快乐，明年还来给你过', '生日快乐，蛋糕我请', '生日快乐，等你发微博',
-    '第一局让他赢', '下一局别打了，休息', '这个赛季别受伤',
-    '生日愿望只有一个：你平安', '生日快乐，队长交给我们看住',
-    '生日快乐，愿你一直这么拽', '生日快乐，别再嘴硬了',
-    '和队长一起过很多个生日', '希望你被好好对待', '生日快乐，别把自己弄丢',
-    '愿你以后都有人等', '生日快乐，我在台下', '生日快乐，我一直在',
-    '生日快乐，签上写不下太多话', '生日快乐，别嫌我字丑',
-    '生日快乐，今年也要赢', '生日快乐，余邃对你好的话我们就放心了',
-    '生日快乐，希望你们俩都健健康康', '生日快乐，冠军和蛋糕都要',
-    '生日快乐，别再自己吹蜡烛', '生日快乐，记得吃饭',
-    '生日快乐，别又不接电话', '生日快乐，我不吵你'
+  const now = Date.now();
+  return [
+    { id: 'preset0', preset: true, name: '宸火', ts: now - 3 * 3600000,
+      text: '生日快乐啊小崽子！蛋糕是Puppy订的，他不让我写他名字。' },
+    { id: 'preset1', preset: true, name: 'Puppy', ts: now - 7 * 3600000,
+      text: '生日快乐。冰箱第二层，蛋糕，我买的。别问多少钱。' },
+    { id: 'preset2', preset: true, name: '余邃', ts: now - 11 * 3600000,
+      text: '生日快乐，洛洛。蛋糕低糖，你上次嫌甜。灯给你留着。' }
   ];
-  const names = ['余邃', '瓦瓦', 'Puppy', '顾乾', '宸火', '医疗师', '老乔', '经理', '队友', '粉丝',
-    '匿名', '观众席第三排', 'NSN 老粉', '隔壁战队', '替补', '解说', '摄影师', '夜班保安',
-    '你猜', '路过的人', '某个 ID', '不署名', '一只猫', '送水的'];
-  const out = [];
-  let t = Date.now() - 2.4e7;
-  for (let i = 0; i < 268; i++) {
-    const txt = texts[(Math.random() * texts.length) | 0];
-    const nm = names[(Math.random() * names.length) | 0];
-    out.push({ id: 's' + i, text: txt, name: nm, ts: t });
-    t -= (Math.random() * 5.2e6 + 1.1e6) | 0;
-  }
-  return out;
 }
-
 const Wishes = {
   cache: [],
   async list() {
@@ -2941,6 +2915,8 @@ let replyCard = null;
 const REPLY_HOME = new THREE.Vector3(0.50, TABLE_Y + 0.050, 0.86);
 const REPLY_ROT = new THREE.Euler(-1.18, 0.30, 0.10, 'XYZ');
 function dropReplyCard(wish) {
+  // 预置签（宸火/Puppy/余邃）不产生回签，只有网友自己留的才有
+  if (wish && wish.preset) return null;
   if (replyCard) {
     const old = replyCard;
     replyCard = null;
@@ -2948,6 +2924,7 @@ function dropReplyCard(wish) {
     scene.remove(old.grp);
     if (old.tex) old.tex.dispose();
   }
+  sfx('paper');
   const say = replyFor(wish && wish.text);
   // 和树上牌签同一套贴图：木牌 + 竖排字 + 署名
   const tex = makeTagTexture(say, '时洛');
@@ -3113,7 +3090,15 @@ function openReply(wish) {
   const box = document.getElementById('replyBox');
   if (!box) return;
   document.getElementById('rbWish').textContent = wish.text || '';
-  document.getElementById('rbReply').textContent = replyFor(wish && wish.text);
+  const rb = document.getElementById('rbReply');
+  const nx = document.getElementById('rbNext');
+  if (wish && wish.preset) {
+    if (rb) rb.textContent = '这张是队友留的，没有回签。';
+    if (nx) nx.style.display = 'none';
+  } else {
+    if (rb) rb.textContent = replyFor(wish && wish.text);
+    if (nx) nx.style.display = '';
+  }
   updateWishTip();
   box.classList.add('show');
 }
@@ -3145,6 +3130,7 @@ function closeReply() {
     const v = ((ta && ta.value) || '').trim();
     close();
     if (!v) return;
+    sfx('wish');
     const w = { id: 'w' + Date.now(), text: v.slice(0, 32), name: '我', ts: Date.now() };
     Wishes.add(w);
     if (TREE.pivots.length >= DISPLAY_MAX) {
@@ -3272,6 +3258,7 @@ const S = {
   candle: true,
   edge: true,
   anim: false,
+  amb: true,
   roomLight: false,
   style: 0,
   power: false,
@@ -3287,6 +3274,7 @@ globeGroup.add(glassGroup);
 
 let interiors = [];
 const CHAR_POS = [
+  [{ x: 0.40, z: 0.16, r: -0.30 }, { x: -0.64, z: 0.62, r: 0.34 }],
   [{ x: 0.92, z: 0.72, r: -0.42 }, { x: -0.94, z: 0.66, r: 0.40 }],
   [{ x: -0.86, z: 0.74, r: 0.34 }, { x: 0.90, z: 0.58, r: -0.44 }],
   [{ x: 0.86, z: 0.66, r: -0.50 }, { x: -0.84, z: 0.74, r: 0.42 }]
@@ -3313,7 +3301,7 @@ function fitInner(o) {
   strays.forEach(m => { m.visible = false; });
   const R = 0.402;          // 球内可用半径（玻璃 0.42，留余量）
   const fy = FLOOR_LOCAL;   // 地板相对球心的高度
-  let k = 0.175;
+  let k = 0.196;            // 比原版 0.175 稍大一点，仍在球内
   for (; k > 0.09; k -= 0.002) {
     let ok = true;
     for (let i = 0; i < boxes.length && ok; i++) {
@@ -3458,7 +3446,11 @@ function setPower(on) {
     S.fx.notes = true;
     const nb = document.querySelector('[data-fx="notes"]');
     if (nb) nb.classList.add('on');
+    sfx('power');
     startMusic();
+    if (S.amb) startAmbient();
+    const ambBtn = document.querySelector('[data-toggle="amb"]');
+    if (ambBtn) ambBtn.classList.toggle('on', !!S.amb);
     burstAt(GLOBE_POS.clone().add(new THREE.Vector3(0, -0.16, 0)), 0xffe0b0, 18);
     const hint = document.getElementById('powerHint');
     if (hint) hint.classList.add('hide');
@@ -3528,58 +3520,72 @@ function applyFX() {
   FX.fly.setOn(S.fx.fly);
 }
 
-/* ---------- 《生日快乐》—— WebAudio 现场合成，不依赖音频文件 ---------- */
-let AC = null, musicGain = null, musicTimer = 0, musicPlaying = false;
+/* ---------- 音效 + 《生日快乐》八音盒 ---------- */
+let AC = null, masterGain = null, musicGain = null, sfxGain = null, ambGain = null;
+let musicTimer = 0, musicPlaying = false, ambPlaying = false, ambTimer = 0, ambBed = null;
 function ensureAudio() {
   const C = window.AudioContext || window.webkitAudioContext;
   if (!C) return null;
   if (!AC) {
     AC = new C();
-    musicGain = AC.createGain();
-    musicGain.gain.value = 0.0001;
-    const lp = AC.createBiquadFilter();
-    lp.type = 'lowpass'; lp.frequency.value = 2600;
-    musicGain.connect(lp); lp.connect(AC.destination);
+    masterGain = AC.createGain(); masterGain.gain.value = 0.85; masterGain.connect(AC.destination);
+    musicGain = AC.createGain(); musicGain.gain.value = 0.0001;
+    const lp = AC.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 6000;
+    musicGain.connect(lp); lp.connect(masterGain);
+    sfxGain = AC.createGain(); sfxGain.gain.value = 0.55; sfxGain.connect(masterGain);
+    ambGain = AC.createGain(); ambGain.gain.value = 0.0001; ambGain.connect(masterGain);
   }
   if (AC.state === 'suspended') AC.resume();
   return AC;
 }
-const HB = [
-  [392.00, .75], [392.00, .25], [440.00, 1], [392.00, 1], [523.25, 1], [493.88, 2],
-  [392.00, .75], [392.00, .25], [440.00, 1], [392.00, 1], [587.33, 1], [523.25, 2],
-  [392.00, .75], [392.00, .25], [783.99, 1], [659.25, 1], [523.25, 1], [493.88, 1], [440.00, 2],
-  [698.46, .75], [698.46, .25], [659.25, 1], [523.25, 1], [587.33, 1], [523.25, 2]
-];
-function hbVoice(ac, f, t, dur) {
-  const o = ac.createOscillator(), g = ac.createGain();
-  const o2 = ac.createOscillator(), g2 = ac.createGain();
-  o.type = 'triangle'; o.frequency.value = f;
-  o2.type = 'sine'; o2.frequency.value = f * 2;
-  g2.gain.value = 0.16;
-  g.gain.setValueAtTime(0.0001, t);
-  g.gain.exponentialRampToValueAtTime(0.20, t + 0.035);
-  g.gain.exponentialRampToValueAtTime(0.0001, t + dur * 0.86);
-  o.connect(g); o2.connect(g2); g2.connect(g); g.connect(musicGain);
-  o.start(t); o.stop(t + dur);
-  o2.start(t); o2.stop(t + dur);
+/* 八音盒音色：正弦基音 + 二三四次泛音，极短起音、长衰减，再叠一记击槌 */
+function boxNote(ac, f, t, dur, vol, dest) {
+  const out = ac.createGain();
+  out.gain.setValueAtTime(0.0001, t);
+  out.gain.exponentialRampToValueAtTime(vol || 0.2, t + 0.006);
+  out.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  out.connect(dest || musicGain);
+  [[1, 1], [2.003, 0.30], [3.008, 0.11], [4.02, 0.05]].forEach(pp => {
+    const o = ac.createOscillator(), og = ac.createGain();
+    o.type = 'sine';
+    o.frequency.value = f * pp[0];
+    og.gain.value = pp[1];
+    o.connect(og); og.connect(out);
+    o.start(t); o.stop(t + dur + 0.03);
+  });
+  const len = Math.max(1, Math.floor(ac.sampleRate * 0.018));
+  const buf = ac.createBuffer(1, len, ac.sampleRate);
+  const dd = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) dd[i] = (Math.random() * 2 - 1) * (1 - i / len);
+  const n = ac.createBufferSource(); n.buffer = buf;
+  const hp = ac.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 3000;
+  const ng = ac.createGain(); ng.gain.value = 0.05;
+  n.connect(hp); hp.connect(ng); ng.connect(out);
+  n.start(t);
 }
+const HB = [
+  [523.25, .75], [523.25, .25], [587.33, 1], [523.25, 1], [698.46, 1], [659.25, 2],
+  [523.25, .75], [523.25, .25], [587.33, 1], [523.25, 1], [783.99, 1], [698.46, 2],
+  [523.25, .75], [523.25, .25], [1046.5, 1], [880.00, 1], [698.46, 1], [659.25, 1], [587.33, 2],
+  [932.33, .75], [932.33, .25], [880.00, 1], [698.46, 1], [783.99, 1], [698.46, 2]
+];
 function startMusic() {
   const ac = ensureAudio();
   if (!ac || musicPlaying) return;
   musicPlaying = true;
   musicGain.gain.cancelScheduledValues(ac.currentTime);
   musicGain.gain.setValueAtTime(0.0001, ac.currentTime);
-  musicGain.gain.linearRampToValueAtTime(0.5, ac.currentTime + 1.4);
+  musicGain.gain.linearRampToValueAtTime(0.42, ac.currentTime + 1.8);
   const loop = () => {
     if (!musicPlaying) return;
-    let t = ac.currentTime + 0.12;
-    const beats = 0.44;
-    HB.forEach(([f, b]) => {
-      const d = b * beats;
-      hbVoice(ac, f, t, d * 0.94);
+    let t = ac.currentTime + 0.15;
+    const beats = 0.52;
+    HB.forEach(n => {
+      const d = n[1] * beats;
+      boxNote(ac, n[0], t, Math.max(0.85, d * 1.7), 0.19, musicGain);
       t += d;
     });
-    musicTimer = setTimeout(loop, (t - ac.currentTime + 2.2) * 1000);
+    musicTimer = setTimeout(loop, (t - ac.currentTime + 2.6) * 1000);
   };
   loop();
 }
@@ -3588,10 +3594,75 @@ function stopMusic() {
   clearTimeout(musicTimer);
   if (musicGain && AC) {
     musicGain.gain.cancelScheduledValues(AC.currentTime);
-    musicGain.gain.setTargetAtTime(0.0001, AC.currentTime, 0.35);
+    musicGain.gain.setTargetAtTime(0.0001, AC.currentTime, 0.4);
   }
 }
-
+/* ---------- 交互音效 ---------- */
+function sfx(kind) {
+  const ac = ensureAudio();
+  if (!ac) return;
+  const t = ac.currentTime;
+  if (kind === 'click') {
+    boxNote(ac, 1760, t, 0.12, 0.05, sfxGain);
+  } else if (kind === 'toggle') {
+    boxNote(ac, 1318.5, t, 0.16, 0.055, sfxGain);
+    boxNote(ac, 1975.5, t + 0.05, 0.22, 0.04, sfxGain);
+  } else if (kind === 'power') {
+    [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => boxNote(ac, f, t + i * 0.09, 1.5, 0.10, sfxGain));
+  } else if (kind === 'paper') {
+    const len = Math.floor(ac.sampleRate * 0.22);
+    const buf = ac.createBuffer(1, len, ac.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2);
+    const n = ac.createBufferSource(); n.buffer = buf;
+    const bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 2100; bp.Q.value = 0.9;
+    const g = ac.createGain(); g.gain.value = 0.10;
+    n.connect(bp); bp.connect(g); g.connect(sfxGain);
+    n.start(t);
+  } else if (kind === 'wish') {
+    [1046.5, 1318.5, 1568].forEach((f, i) => boxNote(ac, f, t + i * 0.06, 0.9, 0.07, sfxGain));
+  } else if (kind === 'camera') {
+    boxNote(ac, 880, t, 0.5, 0.045, sfxGain);
+  }
+}
+/* ---------- 房间环境音：低频底噪 + 偶尔一声八音盒 ---------- */
+function startAmbient() {
+  const ac = ensureAudio();
+  if (!ac || ambPlaying) return;
+  ambPlaying = true;
+  const len = Math.floor(ac.sampleRate * 3);
+  const buf = ac.createBuffer(1, len, ac.sampleRate);
+  const d = buf.getChannelData(0);
+  let last = 0;
+  for (let i = 0; i < len; i++) { last = last * 0.985 + (Math.random() * 2 - 1) * 0.015; d[i] = last * 3.2; }
+  ambBed = ac.createBufferSource();
+  ambBed.buffer = buf; ambBed.loop = true;
+  const lp2 = ac.createBiquadFilter(); lp2.type = 'lowpass'; lp2.frequency.value = 420;
+  const g2 = ac.createGain(); g2.gain.value = 0.30;
+  ambBed.connect(lp2); lp2.connect(g2); g2.connect(ambGain);
+  ambBed.start();
+  ambGain.gain.cancelScheduledValues(ac.currentTime);
+  ambGain.gain.setValueAtTime(0.0001, ac.currentTime);
+  ambGain.gain.linearRampToValueAtTime(0.5, ac.currentTime + 3.0);
+  const penta = [1046.5, 1174.7, 1318.5, 1568, 1760, 2093];
+  const chime = () => {
+    if (!ambPlaying) return;
+    const f = penta[(Math.random() * penta.length) | 0];
+    boxNote(ac, f, ac.currentTime + 0.05, 2.6, 0.035, ambGain);
+    if (Math.random() < 0.5) boxNote(ac, f * 1.5, ac.currentTime + 0.55, 2.2, 0.022, ambGain);
+    ambTimer = setTimeout(chime, 6000 + Math.random() * 9000);
+  };
+  ambTimer = setTimeout(chime, 3500);
+}
+function stopAmbient() {
+  ambPlaying = false;
+  clearTimeout(ambTimer);
+  if (ambGain && AC) {
+    ambGain.gain.cancelScheduledValues(AC.currentTime);
+    ambGain.gain.setTargetAtTime(0.0001, AC.currentTime, 0.6);
+  }
+  if (ambBed) { try { ambBed.stop(AC.currentTime + 1.2); } catch (e) { } ambBed = null; }
+}
 /* ---------- 相机 ---------- */
 const cam = {
   theta: 0.26, phi: 1.14, radius: 2.26,
@@ -3603,9 +3674,11 @@ cam.tCenter = CAM_HOME.clone();
 /* 三个特写：球内 / 树上 / 时洛回的那张签子 */
 const IMM = {
   globe: { phi: 1.34, radius: 1.00, theta: 0.26 },
+  orbit: { phi: 1.42, radius: 1.16, theta: 0.26 },
   tree: { phi: 1.26, radius: 0.90, theta: 0.55, center: new THREE.Vector3(WISH_TREE_POS.x, 1.16, WISH_TREE_POS.z) }
 };
 let dragging = false, moved = false, lastX = 0, lastY = 0;
+let orbitOn = false;
 
 canvas.addEventListener('pointerdown', e => {
   if (e.button !== undefined && e.button !== 0) return;
@@ -3710,6 +3783,7 @@ document.querySelectorAll('[data-toggle]').forEach(btn => {
   btn.addEventListener('click', () => {
     S[stateKey] = !S[stateKey];
     btn.classList.toggle('on', S[stateKey]);
+    if (key === 'amb') { if (S[stateKey]) startAmbient(); else stopAmbient(); return; }
     if (key === 'room') applyRoom(); else applyInner();
   });
 });
@@ -3733,10 +3807,18 @@ $('shakeBtn').addEventListener('click', shake);
 $('cardBtn').addEventListener('click', toggleCard);
 const powerBtn = $('powerBtn');
 if (powerBtn) powerBtn.addEventListener('click', togglePower);
+const dockEl = document.getElementById('dock');
+if (dockEl) dockEl.addEventListener('click', e => {
+  const b = e.target && e.target.closest ? e.target.closest('button') : null;
+  if (!b || b.id === 'powerBtn') return;
+  sfx('click');
+});
 
 function setImmersive(v) {
   if (v === 'reply' && !replyCard) v = false;
   S.immersive = v;
+  orbitOn = (v === 'orbit');
+  sfx('camera');
   const on = !!v;
   document.body.classList.toggle('immersive', on);
   $('exitImm').classList.toggle('show', on);
@@ -3754,12 +3836,15 @@ function setImmersive(v) {
     cam.tCenter.copy(p.center || CAM_HOME);
   } else {
     cam.tRadius = 2.26; cam.tPhi = 1.14;
+    cam.tTheta = 0.26;
     cam.tCenter.copy(CAM_HOME);
   }
 }
 $('immBtn').addEventListener('click', () => setImmersive('globe'));
 const immTreeBtn = $('immTreeBtn');
 if (immTreeBtn) immTreeBtn.addEventListener('click', () => setImmersive('tree'));
+const immOrbitBtn = $('immOrbitBtn');
+if (immOrbitBtn) immOrbitBtn.addEventListener('click', () => setImmersive('orbit'));
 const immReplyBtn = $('immReplyBtn');
 if (immReplyBtn) immReplyBtn.addEventListener('click', () => setImmersive('reply'));
 $('exitImm').addEventListener('click', () => setImmersive(false));
@@ -3808,6 +3893,7 @@ const tmpQ = new THREE.Quaternion();
 const qx = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
 
 function updateCamera(dt) {
+  if (orbitOn) cam.tTheta += dt * 0.34;
   cam.theta += (cam.tTheta - cam.theta) * Math.min(1, dt * 6);
   cam.phi += (cam.tPhi - cam.phi) * Math.min(1, dt * 6);
   cam.radius += (cam.tRadius - cam.radius) * Math.min(1, dt * 4.2);
