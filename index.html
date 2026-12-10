@@ -3422,39 +3422,11 @@ function fitInner(o) {
   g.updateMatrixWorld(true);
 
   // 地板、地毯缩到球壁以内，别撑出玻璃
-  // 方地毯统一换成一块大的圆形地毯：边长按原来那块，半径严格留在玻璃里
-  const isRect = f => { const a = (f.box.max.x - f.box.min.x) / Math.max(1e-6, f.box.max.z - f.box.min.z); return (a > 1.12 || a < 0.89); };
-  const areaOf = f => (f.box.max.x - f.box.min.x) * (f.box.max.z - f.box.min.z);
-  const rects = flats.filter(isRect).sort((a, b) => areaOf(b) - areaOf(a));
-  const rounds = flats.filter(f => !isRect(f));
-  rects.forEach(f => { f.mesh.visible = false; });
-  const lim = 0.362 / K0;
-  let baseY = 0.0, span = 3.2, col = 0x26190f;
-  if (rects.length) {
-    const f0 = rects[0];
-    span = Math.max(f0.box.max.x - f0.box.min.x, f0.box.max.z - f0.box.min.z);
-    baseY = f0.box.min.y;
-    try { if (f0.mesh.material && f0.mesh.material.color) col = f0.mesh.material.color.getHex(); } catch (e) { }
-  } else if (rounds.length) {
-    const f0 = rounds[0];
-    span = Math.max(f0.box.max.x - f0.box.min.x, f0.box.max.z - f0.box.min.z);
-    baseY = f0.box.min.y;
-    try { if (f0.mesh.material && f0.mesh.material.color) col = f0.mesh.material.color.getHex(); } catch (e) { }
-  }
-  const r0 = Math.min(span * 0.56, lim);
-  const disc = new THREE.Mesh(
-    new THREE.CircleGeometry(r0, 80),
-    new THREE.MeshStandardMaterial({ color: col, roughness: 0.95, metalness: 0.02 })
-  );
-  disc.rotation.x = -Math.PI / 2;
-  disc.position.y = baseY + 0.0018;
-  disc.name = 'roundFloor';
-  g.add(disc);
-  // 原本就是圆的地面（地板）跟着缩到球壁以内
-  rounds.forEach(f => {
+  // 地面、地毯保持场景原本的样子（含原来的方形地毯和颜色），只把尺寸限制在球壁以内
+  flats.forEach(f => {
     const r = Math.hypot(Math.max(Math.abs(f.box.min.x), Math.abs(f.box.max.x)), Math.max(Math.abs(f.box.min.z), Math.abs(f.box.max.z)));
-    const lm = 0.362 / K0;
-    if (r > lm) { const s = lm / r; f.mesh.scale.x *= s; f.mesh.scale.z *= s; }
+    const lim = 0.352 / K0;
+    if (r > lim) { const s = lim / r; f.mesh.scale.x *= s; f.mesh.scale.z *= s; }
   });
   o.k = K0;
 }
