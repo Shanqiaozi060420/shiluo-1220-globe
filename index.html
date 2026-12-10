@@ -3432,8 +3432,9 @@ function fitInner(o) {
     const span = Math.max(f0.box.max.x - f0.box.min.x, f0.box.max.z - f0.box.min.z);
     const limR = 0.335 / K0;
     const rad = Math.min(span * 0.5, limR);
-    let mat = f0.mesh.material;
-    if (!mat) mat = new THREE.MeshStandardMaterial({ color: 0x1d1822, roughness: 0.95 });
+    const om = f0.mesh.material || {};
+    const col = new THREE.Color(0x1d1822);   // 只要黑，不要地毯的紫调
+    const mat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.96, metalness: 0 });
     const disc = new THREE.Mesh(new THREE.CircleGeometry(rad, 96), mat);
     disc.rotation.x = -Math.PI / 2;
     disc.position.y = f0.box.min.y + 0.0015;
@@ -3630,7 +3631,7 @@ function applyRoom() {
 
 function applyStyle(idx) {
   S.style = idx;
-  bases.forEach((b, i) => b.visible = i === idx);
+  bases.forEach((b, i) => b.visible = i === (idx % bases.length));
   interiors.forEach((o, i) => o.group.visible = i === idx);
   cardGlow.material.color.setHex(idx === 1 ? 0xcfe0ff : 0xffd9a0);
   applyInner();
