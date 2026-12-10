@@ -3422,15 +3422,29 @@ function fitInner(o) {
   g.updateMatrixWorld(true);
 
   // 地板、地毯缩到球壁以内，别撑出玻璃
-  // 地面保持原样（颜色、材质都不动）；地毯尺寸略收一点，让下面的圆形底座露出一圈边
+  // 方形地毯换成同材质的圆形地毯（材质/颜色原样复用，不改色），直径按原边长
   const isRectFlat = f => { const a = (f.box.max.x - f.box.min.x) / Math.max(1e-6, f.box.max.z - f.box.min.z); return (a > 1.12 || a < 0.89); };
-  flats.forEach(f => {
+  const areaOfFlat = f => (f.box.max.x - f.box.min.x) * (f.box.max.z - f.box.min.z);
+  const rectFlats = flats.filter(isRectFlat).sort((a, b) => areaOfFlat(b) - areaOfFlat(a));
+  rectFlats.forEach(f => { f.mesh.visible = false; });
+  if (rectFlats.length) {
+    const f0 = rectFlats[0];
+    const span = Math.max(f0.box.max.x - f0.box.min.x, f0.box.max.z - f0.box.min.z);
+    const limR = 0.335 / K0;
+    const rad = Math.min(span * 0.5, limR);
+    let mat = f0.mesh.material;
+    if (!mat) mat = new THREE.MeshStandardMaterial({ color: 0x1d1822, roughness: 0.95 });
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(rad, 96), mat);
+    disc.rotation.x = -Math.PI / 2;
+    disc.position.y = f0.box.min.y + 0.0015;
+    disc.name = 'roundRug';
+    g.add(disc);
+  }
+  // 原本就是圆的地面跟着缩到球壁以内
+  flats.filter(f => !isRectFlat(f)).forEach(f => {
     const r = Math.hypot(Math.max(Math.abs(f.box.min.x), Math.abs(f.box.max.x)), Math.max(Math.abs(f.box.min.z), Math.abs(f.box.max.z)));
-    const lim = 0.352 / K0;
-    let s = 1;
-    if (r > lim) s = lim / r;
-    if (isRectFlat(f)) s *= 0.8;
-    if (s < 1) { f.mesh.scale.x *= s; f.mesh.scale.z *= s; }
+    const lim = 0.335 / K0;
+    if (r > lim) { const s = lim / r; f.mesh.scale.x *= s; f.mesh.scale.z *= s; }
   });
   o.k = K0;
 }
