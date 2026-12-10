@@ -3353,50 +3353,90 @@ function fitInner(o) {
   g.position.y = 0;
   g.updateMatrixWorld(true);
   // 逐网格包围盒（GLB 顶点坐标不可靠，只能用 Box3）
-  const boxes = [];
   const strays = [];
-  const flats = [];   // 地板、地毯这类薄片：单独缩，不参与限高
+  const flats = [];   // 地板、地毯这类薄片：单独缩，不参与整体限高
   g.traverse(m => {
     if (!m.isMesh || !m.geometry) return;
     const b = new THREE.Box3().setFromObject(m);
     if (!isFinite(b.min.x) || !isFinite(b.max.y)) return;
     const rr = Math.max(Math.abs(b.min.x), Math.abs(b.max.x), Math.abs(b.min.z), Math.abs(b.max.z));
-    // 模型自带的超大薄片（烘焙阴影之类）：不参与量尺寸，也直接藏掉
     if (rr > 2.6) { strays.push(m); return; }
     if ((b.max.y - b.min.y) < 0.07 && Math.max(b.max.x - b.min.x, b.max.z - b.min.z) > 1.1) {
-      flats.push({ mesh: m, box: b }); return;
+      flats.push({ mesh: m, box: b });
     }
-    boxes.push(b);
   });
   strays.forEach(m => { m.visible = false; });
-  const R = 0.402;          // 球内可用半径（玻璃 0.42，留余量）
-  const fy = FLOOR_LOCAL;   // 地板相对球心的高度
-  let k = 0.192;            // 稍微放大一点，装不下会自动回落
-  for (; k > 0.09; k -= 0.002) {
-    let ok = true;
-    for (let i = 0; i < boxes.length && ok; i++) {
-      const b = boxes[i];
-      for (const x of [b.min.x, b.max.x]) {
-        for (const y of [b.min.y, b.max.y]) {
-          for (const z of [b.min.z, b.max.z]) {
-            const wx = x * k, wy = fy + y * k, wz = z * k;
-            if (Math.sqrt(wx * wx + wy * wy + wz * wz) > R) { ok = false; break; }
-          }
+
+  const R = 0.402;            // 球内可用半径（玻璃 0.42，留一点余量）
+  const fy = FLOOR_LOCAL;     // 地板相对球心的高度
+  const K0 = 0.196;           // 先按这个比例整体放大，超出的单件再往球心里收
+  const LIM = R * 0.99;
+
+  const flatSet = new Set(flats.map(f => f.mesh));
+  const kids = g.children.filter(c => c && c.isObject3D);
+  const recs = kids.map(c => ({ c, p: c.position.clone(), s: c.scale.clone() }));
+  // 先把摆件往球心收拢，腾出空间才能把东西做大
+  const COMP = 0.86;
+  recs.forEach(rec => { rec.p.x *= COMP; rec.p.z *= COMP; rec.c.position.x = rec.p.x; rec.c.position.z = rec.p.z; rec.c.updateMatrixWorld(true); });
+
+  // 单件到球心的最远距离（换算到「球心为原点」的坐标）
+  function radialOf(c) {
+    const b = new THREE.Box3().setFromObject(c);
+    if (!isFinite(b.min.x)) return 0;
+    let m = 0;
+    for (const x of [b.min.x, b.max.x]) {
+      for (const y of [b.min.y, b.max.y]) {
+        for (const z of [b.min.z, b.max.z]) {
+          const wx = x * K0, wy = fy + y * K0, wz = z * K0;
+          const d = Math.sqrt(wx * wx + wy * wy + wz * wz);
+          if (d > m) m = d;
         }
       }
     }
-    if (ok) break;
+    return m;
   }
-  g.scale.setScalar(k);
+
+  // 只收超界的那一件：先整体往球心挪一点，再连高度一起收
+  recs.forEach(rec => {
+    const c = rec.c;
+    if (c.isMesh && flatSet.has(c)) return;
+    c.updateMatrixWorld(true);
+    let lam = 1;
+    while (radialOf(c) > LIM && lam > 0.5) {
+      lam -= 0.015;
+      c.position.x = rec.p.x * lam;
+      c.position.z = rec.p.z * lam;
+      c.scale.set(rec.s.x * lam, rec.s.y, rec.s.z * lam);
+      c.updateMatrixWorld(true);
+    }
+    let shr = 1;
+    while (radialOf(c) > LIM && shr > 0.6) {
+      shr -= 0.02;
+      c.scale.set(rec.s.x * lam * shr, rec.s.y * shr, rec.s.z * lam * shr);
+      c.updateMatrixWorld(true);
+    }
+  });
+
+  g.scale.setScalar(K0);
   g.position.y = fy;
+  g.updateMatrixWorld(true);
+
   // 地板、地毯缩到球壁以内，别撑出玻璃
+  // 面积优先排一下，长方形地毯里留最大的那块当兜底
+  const areaOf = f => (f.box.max.x - f.box.min.x) * (f.box.max.z - f.box.min.z);
+  const isRect = f => { const a = (f.box.max.x - f.box.min.x) / Math.max(1e-6, f.box.max.z - f.box.min.z); return (a > 1.12 || a < 0.89); };
+  const rects = flats.filter(isRect).sort((a, b) => areaOf(b) - areaOf(a));
+  const rounds = flats.filter(f => !isRect(f));
+  const keepRect = rounds.length ? null : (rects[0] || null);
   flats.forEach(f => {
-    const r = Math.max(Math.abs(f.box.min.x), Math.abs(f.box.max.x), Math.abs(f.box.min.z), Math.abs(f.box.max.z));
-    const lim = 0.368 / k;
+    if (isRect(f) && f !== keepRect) { f.mesh.visible = false; return; }
+    const r = Math.hypot(Math.max(Math.abs(f.box.min.x), Math.abs(f.box.max.x)), Math.max(Math.abs(f.box.min.z), Math.abs(f.box.max.z)));
+    const lim = 0.352 / K0;
     if (r > lim) { const s = lim / r; f.mesh.scale.x *= s; f.mesh.scale.z *= s; }
   });
-  o.k = k;
-}function buildInteriors() {
+  o.k = K0;
+}
+function buildInteriors() {
   interiors = STYLES.map(fn => fn());
   interiors.forEach((o, idx) => {
     // 两个小人（真体素）
