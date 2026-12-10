@@ -254,7 +254,7 @@
       <button data-toggle="inner">球内灯</button>
       <button data-toggle="spin">旋转</button>
       <button data-toggle="candle">蜡烛</button>
-      <button data-toggle="edge">底盘灯</button>
+      
       <button data-toggle="room">房间灯</button>
       <button data-toggle="anim">人物动作</button>
       <button data-toggle="amb">环境音</button>
@@ -867,8 +867,8 @@ function buildGlass() {
     new THREE.SphereGeometry(GLOBE_R, 64, 48),
     new THREE.MeshPhysicalMaterial({
       color: 0xe8f6ff, metalness: 0.0, roughness: 0.02, transparent: true,
-      opacity: 0.055, clearcoat: 1, clearcoatRoughness: 0.02,
-      envMapIntensity: 2.0, depthWrite: false, side: THREE.FrontSide
+      opacity: 0.042, clearcoat: 1, clearcoatRoughness: 0.03,
+      envMapIntensity: 1.1, depthWrite: false, side: THREE.FrontSide
     })
   );
   glassFront.renderOrder = 20;
@@ -890,7 +890,7 @@ function buildGlass() {
       uniforms: {
         uColor: { value: new THREE.Color(0xcfe8ff) },
         uPow: { value: 2.8 },
-        uInt: { value: 0.20 }
+        uInt: { value: 0.10 }
       },
       vertexShader: `
         varying vec3 vN; varying vec3 vV;
@@ -919,7 +919,7 @@ function buildGlass() {
   g.add(spec);
   const spec2 = glowSprite(glowTex('rgba(255,255,255,.8)', 'rgba(200,230,255,.25)'), 0.2, 0xffffff, 0.35);
   spec2.position.set(0.26, -0.13, 0.2);
-  g.add(spec2);
+  // 第二颗高光去掉，球面只留一颗柔和反光
 
   return g;
 }
@@ -1011,6 +1011,8 @@ spinGroup.add(edgeLights);
   edgeLights.add(halo);
   edgeLights.userData.halo = halo;
 })();
+// 边缘灯串整组不显示：球内靠家具和蜡烛就够，一圈白点太抢戏
+edgeLights.visible = false;
 
 /* ---------- 球内灯 ---------- */
 const innerLamp = new THREE.PointLight(0xffe2b8, 0, 0.44, 0);
@@ -2474,30 +2476,24 @@ function vinyl(parent, x, z, yBase) {
 }
 
 const STYLES = [
-  // ① 生日小屋（早期版本回归）：书架 + 布沙发 + 蛋糕桌 + 小茶几 + 礼物 + 绿植 + 气球
+  // ① 暖木客厅（早期版本 r4 的球内布局）：单人椅 + 书柜 + 落地灯 + 圆几蛋糕
   () => {
     const g = new THREE.Group();
-    g.add(iFloor('plank', 0x63452e));
-    g.add(softRug(3.1, 2.4, 0x7a4a45));
-    fput(g, 'piShelf', -1.70, 1.30, { h: 1.52 }, 0.62);
-    fput(g, 'piSofa', -1.30, -1.28, { w: 2.10 }, 0.42);
-    const tea = fput(g, 'piSmallTable', -0.42, -0.30, { h: 0.44 }, 0.22);
-    if (tea) put(tea, 'piBooks', 0.05, 0.03, { w: 0.34 }, 0.5, 0.44);
-    fput(g, 'piBooks', 0.02, -0.72, { w: 0.42 }, 0.35);
-    fput(g, 'piPlant', 1.78, -1.02, { h: 1.00 }, -0.40);
-    fput(g, 'piPot', 1.30, 1.58, { h: 0.42 }, 0.30);
-    fput(g, 'piDuck', 0.92, 1.04, { w: 0.15 }, 0.40);
-    giftBox(g, -2.10, 0.58, 0.30, 0xd2564e);
-    giftBox(g, -1.72, 0.98, 0.24, 0xe0ac58);
-    giftBox(g, 2.06, 0.42, 0.26, 0x5b7fa8);
-    balloons(g, [[-0.60, 1.66], [0.20, 1.88], [1.86, 1.66]]);
-    const tbl = fput(g, 'roundTable', 1.28, 0.36, { h: 0.48 }, -0.20);
-    const cake = makeCake(0.9);
-    cake.position.set(1.28, 0.48, 0.36);
+    g.add(iFloor('plank', 0x33210f));
+    g.add(softRug(3.5, 2.7, 0x54463a));
+    const chair = fput(g, 'armchair', -1.20, -0.92, { h: 1.60 }, 0.36);
+    if (chair) put(chair, 'cushion', 0.02, 0.05, { w: 0.34 }, 0, 0.64);
+    fput(g, 'bookcase', 1.42, -1.24, { h: 1.96 }, -0.42);
+    fput(g, 'floorLamp', -1.88, -1.30, { h: 2.06 }, 0.40);
+    fput(g, 'plant', 1.62, 0.22, { h: 0.90 }, 0.90);
+    fput(g, 'candles', -1.94, 0.62, { h: 0.46 }, 0.30);
+    const tbl = fput(g, 'roundTable', -0.02, 1.30, { h: 0.52 }, 0.20);
+    if (tbl) put(tbl, 'mug', -0.02, 0.02, { h: 0.13 }, 0.50, 0.52);
+    const cake = makeCake(0.82);
+    cake.position.set(-0.02, 0.52, 1.30);
     g.add(cake);
     return { group: g, candles: [cake], lamp: null, lights: [] };
-  },
-  // ② 生日客厅（新）：木地板弧墙 + 布面沙发 + 真蛋糕 + 礼物堆 + 气球
+  },  // ② 生日客厅（新）：木地板弧墙 + 布面沙发 + 真蛋糕 + 礼物堆 + 气球
   () => {
     const g = new THREE.Group();
     g.add(iFloor('plank', 0x3a2718));
@@ -3289,6 +3285,7 @@ function fitInner(o) {
   // 逐网格包围盒（GLB 顶点坐标不可靠，只能用 Box3）
   const boxes = [];
   const strays = [];
+  const flats = [];   // 地板、地毯这类薄片：单独缩，不参与限高
   g.traverse(m => {
     if (!m.isMesh || !m.geometry) return;
     const b = new THREE.Box3().setFromObject(m);
@@ -3296,12 +3293,15 @@ function fitInner(o) {
     const rr = Math.max(Math.abs(b.min.x), Math.abs(b.max.x), Math.abs(b.min.z), Math.abs(b.max.z));
     // 模型自带的超大薄片（烘焙阴影之类）：不参与量尺寸，也直接藏掉
     if (rr > 2.6) { strays.push(m); return; }
+    if ((b.max.y - b.min.y) < 0.07 && Math.max(b.max.x - b.min.x, b.max.z - b.min.z) > 1.1) {
+      flats.push({ mesh: m, box: b }); return;
+    }
     boxes.push(b);
   });
   strays.forEach(m => { m.visible = false; });
   const R = 0.402;          // 球内可用半径（玻璃 0.42，留余量）
   const fy = FLOOR_LOCAL;   // 地板相对球心的高度
-  let k = 0.196;            // 比原版 0.175 稍大一点，仍在球内
+  let k = 0.192;            // 稍微放大一点，装不下会自动回落
   for (; k > 0.09; k -= 0.002) {
     let ok = true;
     for (let i = 0; i < boxes.length && ok; i++) {
@@ -3319,9 +3319,14 @@ function fitInner(o) {
   }
   g.scale.setScalar(k);
   g.position.y = fy;
+  // 地板、地毯缩到球壁以内，别撑出玻璃
+  flats.forEach(f => {
+    const r = Math.max(Math.abs(f.box.min.x), Math.abs(f.box.max.x), Math.abs(f.box.min.z), Math.abs(f.box.max.z));
+    const lim = 0.368 / k;
+    if (r > lim) { const s = lim / r; f.mesh.scale.x *= s; f.mesh.scale.z *= s; }
+  });
   o.k = k;
-}
-function buildInteriors() {
+}function buildInteriors() {
   interiors = STYLES.map(fn => fn());
   interiors.forEach((o, idx) => {
     // 两个小人（真体素）
@@ -3417,7 +3422,7 @@ function applyInner() {
   lampOrb.material.opacity = S.inner ? 0.55 : 0.0;
   spill.intensity = (S.inner ? 0.5 : 0.08) * PWR.glow;
   cardGlow.material.opacity = S.inner ? 0.4 : 0.08;
-  edgeLights.visible = !!S.edge;
+  edgeLights.visible = false;   // 边缘灯串不再显示
   const cur = interiors[S.style];
   interiors.forEach((o, i) => {
     const on = (i === S.style) && S.inner;
@@ -3987,7 +3992,7 @@ function tick() {
     lampOrb.material.opacity = (0.62 * pulse + 0.1) * PWR.warm;
   }
   // 底盘小灯轻轻呼吸（没开机时不亮，保持全黑）
-  edgeLights.visible = !!S.edge && PWR.t > 0.28;
+  edgeLights.visible = false;   // 不再显示边缘灯串
   if (edgeLights.visible && edgeLights.userData.halo) {
     edgeLights.userData.halo.material.opacity = 0.45 + Math.abs(Math.sin(T * 1.4)) * 0.35;
   }
