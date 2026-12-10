@@ -2675,15 +2675,18 @@ const WISH_KEY = 'shiluo_wish_tree_v4';   // 换 key：旧的本机测试签不�
 function seedWishes() {
   const now = Date.now();
   return [
-    { id: 'preset0', preset: true, name: '宸火', ts: now - 3 * 3600000,
-      text: '生日快乐啊小崽子！蛋糕是Puppy订的，他不让我写他名字。' },
-    { id: 'preset1', preset: true, name: 'Puppy', ts: now - 7 * 3600000,
+    { id: 'preset0', preset: true, name: '余邃', ts: now - 1 * 3600000,
+      text: '洛洛，生日快乐，余邃很爱你' },
+    { id: 'preset1', preset: true, name: '宸火', ts: now - 3 * 3600000,
+      text: '生日快乐小崽子！别又通宵练枪了，明天还得打训练赛。蛋糕是Puppy订的，他不让我写他名字。' },
+    { id: 'preset2', preset: true, name: 'Puppy', ts: now - 6 * 3600000,
       text: '生日快乐。冰箱第二层，蛋糕，我买的。别问多少钱。' },
-    { id: 'preset2', preset: true, name: '余邃', ts: now - 11 * 3600000,
-      text: '生日快乐，洛洛。蛋糕低糖，你上次嫌甜。灯给你留着。' }
+    { id: 'preset3', preset: true, name: '老乔', ts: now - 9 * 3600000,
+      text: '生日快乐，洛洛。手别硬撑，旧伤犯了就说，训练计划我给你往后挪。' },
+    { id: 'preset4', preset: true, name: '周火', ts: now - 13 * 3600000,
+      text: '生日快乐！今晚聚餐我订好了，两层蛋糕，别嫌俗。想要什么跟我说，俱乐部……我尽量给你报销。' }
   ];
 }
-
 /* 合并：预置签 + 云端签 + 本机还没传上去的签（按 id / 内容去重） */
 function wishMerge(remote, mine) {
   const all = seedWishes().concat(remote || []);
@@ -3807,7 +3810,7 @@ const CAM_HOME = new THREE.Vector3(0, GLOBE_CY - 0.02, 0.55);
 cam.tCenter = CAM_HOME.clone();
 /* 三个特写：球内 / 树上 / 时洛回的那张签子 */
 const IMM = {
-  globe: { phi: 1.34, radius: 1.00, theta: 0.26 },
+  globe: { phi: 1.34, radius: 1.13, theta: 0.26 },
   orbit: { phi: 1.42, radius: 1.16, theta: 0.26 },
   tree: { phi: 1.26, radius: 0.90, theta: 0.55, center: new THREE.Vector3(WISH_TREE_POS.x, 1.16, WISH_TREE_POS.z) }
 };
