@@ -149,6 +149,9 @@
     outline:none;
   }
   #wishEditor textarea:focus{ border-color:rgba(240,196,137,.45); }
+  #wishEditor input#wishName{ width:100%; box-sizing:border-box; padding:7px 10px; margin-bottom:8px; font:inherit; font-size:12px; color:#f2ece1; background:rgba(255,255,255,.04); border:1px solid rgba(240,196,137,.22); border-radius:7px; outline:none; }
+  #wishEditor input#wishName::placeholder{ color:rgba(233,230,225,.3); }
+  #wishEditor input#wishName:focus{ border-color:rgba(240,196,137,.45); }
   #wishEditor .ce-row{ display:flex; align-items:center; justify-content:flex-end; gap:8px; margin-top:11px; }
   #wishEditor .ce-row button{
     font-family:inherit; font-size:12px; padding:7px 15px; border-radius:999px; cursor:pointer;
@@ -303,7 +306,7 @@
   </div>
 </div>
 
-<div id="wishEditor"><div class="ce-title">在树上挂一句话</div><textarea id="wishText" spellcheck="false" placeholder="写给时洛的生日愿望…"></textarea><div class="ce-row"><span id="wishTip">本地保存 · 可接服务器同步</span><button id="weCancel">取消</button><button id="weOk" class="primary">挂上</button></div></div>
+<div id="wishEditor"><div class="ce-title">在树上挂一句话</div><input id="wishName" maxlength="10" spellcheck="false" placeholder="署名：写你的名字，别人会看见"><textarea id="wishText" spellcheck="false" placeholder="写给时洛的生日愿望…"></textarea><div class="ce-row"><span id="wishTip">挂上去，大家都能看见</span><button id="weCancel">取消</button><button id="weOk" class="primary">挂上</button></div></div>
 <div id="replyBox"><div id="rbWish"></div><div id="rbReply"></div><div id="rbMeta"></div><div class="ce-row"><span></span><button id="rbClose" class="primary">合上</button></div></div>
 <div id="bookPanel">
   <div class="ce-title">签 册 <span id="bkMeta"></span></div>
@@ -2612,10 +2615,54 @@ function replyFor(text) {
   return arr[(Math.random() * arr.length) | 0];
 }
 
-/* ---------- 服务器接口（留空＝本机存放） ----------
-   GET  <WISH_API>/wishes   取全部；POST <WISH_API>/wishes 挂一条
------------------------------------------------------------- */
-const WISH_API = '';
+/* ---------- 云端签册：存在一个公共 JSON 文档里，谁打开都能读到别人的签 ---------- */
+const WISH_SRV = 'https://api.restful-api.dev/objects/ff808181a2289a8e01a26036a9c85e4c';
+const NICK_KEY = 'shiluo_wish_nick';
+
+function wishNick() {
+  let v = '';
+  try { v = localStorage.getItem(NICK_KEY) || ''; } catch (e) { }
+  if (!v) {
+    const el = document.getElementById('wishName');
+    v = (el && el.value) || '';
+  }
+  v = String(v).replace(/\s+/g, ' ').trim().slice(0, 10);
+  return v || '路过的网友';
+}
+
+function wishClean(arr) {
+  if (!Array.isArray(arr)) return null;
+  return arr
+    .filter(w => w && w.text)
+    .map(w => ({
+      id: String(w.id || ('w' + Math.random().toString(36).slice(2))),
+      text: String(w.text).slice(0, 48),
+      name: String(w.name || '路过的网友').slice(0, 12),
+      ts: Number(w.ts || 0)
+    }));
+}
+
+async function wishPull() {
+  try {
+    const r = await fetch(WISH_SRV + '?t=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) return null;
+    const j = await r.json();
+    return wishClean(j && j.data && j.data.wishes);
+  } catch (e) { return null; }
+}
+
+async function wishPush(list) {
+  try {
+    const body = { name: 'shiluo1220wishes', data: { wishes: list } };
+    const r = await fetch(WISH_SRV, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    return r.ok;
+  } catch (e) { return false; }
+}
+
 const WISH_KEY = 'shiluo_wish_tree_v3';
 
 /* 树上预置签：只有队内三张，各写各的，不排版 */
@@ -2630,32 +2677,48 @@ function seedWishes() {
       text: '生日快乐，洛洛。蛋糕低糖，你上次嫌甜。灯给你留着。' }
   ];
 }
+
+/* 合并：预置签 + 云端签 + 本机还没传上去的签（按 id / 内容去重） */
+function wishMerge(remote, mine) {
+  const all = seedWishes().concat(remote || []);
+  (mine || []).forEach(w => {
+    if (!w || !w.id) return;
+    if (all.some(x => x.id === w.id)) return;
+    if (all.some(x => !x.preset && x.text === w.text && x.name === w.name)) return;
+    all.push(w);
+  });
+  return all;
+}
+
 const Wishes = {
   cache: [],
   async list() {
-    if (WISH_API) {
-      try {
-        const r = await fetch(WISH_API + '/wishes', { cache: 'no-store' });
-        if (r.ok) { this.cache = await r.json(); return this.cache; }
-      } catch (e) { }
-    }
-    try {
-      const raw = localStorage.getItem(WISH_KEY);
-      if (raw) { this.cache = JSON.parse(raw); return this.cache; }
-    } catch (e) { }
-    this.cache = seedWishes();
+    const remote = await wishPull();
+    let mine = [];
+    try { const raw = localStorage.getItem(WISH_KEY); if (raw) mine = JSON.parse(raw) || []; } catch (e) { }
+    this.cache = wishMerge(remote || [], mine);
     return this.cache;
   },
   async add(w) {
     this.cache.push(w);
-    if (WISH_API) {
-      try {
-        await fetch(WISH_API + '/wishes', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(w)
-        });
-      } catch (e) { }
+    try { localStorage.setItem(WISH_KEY, JSON.stringify(this.cache.filter(x => !x.preset))); } catch (e) { }
+    // 先取一次云端最新，再把自己的加进去整份写回，避免覆盖别人刚挂的
+    const remote = (await wishPull()) || [];
+    const merged = remote.slice();
+    if (!merged.some(x => x.id === w.id) && !merged.some(x => x.text === w.text && x.name === w.name)) merged.push(w);
+    const ok = await wishPush(merged);
+    if (ok) {
+      try { localStorage.setItem(WISH_KEY, JSON.stringify(this.cache.filter(x => !x.preset))); } catch (e) { }
     }
-    try { localStorage.setItem(WISH_KEY, JSON.stringify(this.cache)); } catch (e) { }
+    return ok;
+  },
+  async refresh() {
+    const remote = await wishPull();
+    if (!remote) return false;
+    let mine = [];
+    try { const raw = localStorage.getItem(WISH_KEY); if (raw) mine = JSON.parse(raw) || []; } catch (e) { }
+    this.cache = wishMerge(remote, mine);
+    return true;
   }
 };
 
@@ -2817,7 +2880,7 @@ function seg(a, b, r0, r1, mat, parent) {
 
 function updateWishTip() {
   const el = document.getElementById('wishTip');
-  if (el) el.textContent = WISH_API ? '已连服务器 · 大家都能看见' : '本机保存 · 填 WISH_API 即可多人同步';
+  if (el) el.textContent = '挂上去，大家都能看见';
   const meta = document.getElementById('rbMeta');
   if (meta) meta.textContent = '树上 ' + TREE.pivots.length + ' 张 · 一共 ' + Wishes.cache.length + ' 张';
 }
@@ -3088,8 +3151,8 @@ function openReply(wish) {
   document.getElementById('rbWish').textContent = wish.text || '';
   const rb = document.getElementById('rbReply');
   const nx = document.getElementById('rbNext');
-  if (wish && wish.preset) {
-    if (rb) rb.textContent = '这张是队友留的，没有回签。';
+  if (wish && (wish.preset || !wish.mine)) {
+    if (rb) rb.textContent = wish.preset ? '这张是队友留的，没有回签。' : '这张是别人留的，回签只落在你自己写的那张上。';
     if (nx) nx.style.display = 'none';
   } else {
     if (rb) rb.textContent = replyFor(wish && wish.text);
@@ -3116,9 +3179,15 @@ function closeReply() {
     if (!ed) return;
     closeReply();
     ed.classList.add('show');
-    if (ta) { ta.value = ''; ta.focus(); }
+    if (ta) { ta.value = ''; }
+    const nEl = document.getElementById('wishName');
+    if (nEl) { try { nEl.value = localStorage.getItem(NICK_KEY) || ''; } catch (e) { } nEl.focus(); } else if (ta) { ta.focus(); }
   };
   const close = () => ed && ed.classList.remove('show');
+  const nameEl = document.getElementById('wishName');
+  if (nameEl) nameEl.addEventListener('input', () => {
+    try { localStorage.setItem(NICK_KEY, nameEl.value.replace(/\s+/g, ' ').trim().slice(0, 10)); } catch (e) { }
+  });
   const btn = document.getElementById('wishBtn');
   if (btn) btn.addEventListener('click', open);
   const ok = document.getElementById('weOk');
@@ -3127,7 +3196,7 @@ function closeReply() {
     close();
     if (!v) return;
     sfx('wish');
-    const w = { id: 'w' + Date.now(), text: v.slice(0, 32), name: '我', ts: Date.now() };
+    const w = { id: 'w' + Date.now(), text: v.slice(0, 32), name: wishNick(), mine: true, ts: Date.now() };
     Wishes.add(w);
     if (TREE.pivots.length >= DISPLAY_MAX) {
       const rec = TREE.pivots.shift();
@@ -3223,6 +3292,7 @@ function renderBook() {
 }
 function openBook() {
   renderBook();
+  Wishes.refresh().then(ok => { if (ok) renderBook(); });
   closeReply();
   const bp = document.getElementById('bookPanel');
   if (bp) bp.classList.add('show');
