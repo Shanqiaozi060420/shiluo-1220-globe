@@ -2773,6 +2773,8 @@ function wishMerge(remote, mine) {
     if (all.some(x => !x.preset && x.text === w.text && x.name === w.name)) return;
     all.push(w);
   });
+  // 统一按时间倒序：最新的签永远在最前，预置签自然往下沉
+  all.sort((a, b) => (Number(b.ts) || 0) - (Number(a.ts) || 0));
   return all;
 }
 
@@ -3695,7 +3697,7 @@ function applyInner() {
       f.flame.visible = on;
       f.halo.material.opacity = on ? 0.7 : 0;
     });
-    if (cake.userData.candleLight) cake.userData.candleLight.intensity = on ? 0.34 * PWR.candle : 0;
+    if (cake.userData.candleLight) cake.userData.candleLight.intensity = on ? 0.45 * PWR.candle : 0;
   }));
 }
 
@@ -4240,7 +4242,7 @@ function tick() {
         f.halo.scale.setScalar(0.40 * (0.9 + k * 0.2));
         f.halo.material.opacity = (0.55 + k * 0.2) * PWR.candle;
       });
-      if (cake.userData.candleLight) cake.userData.candleLight.intensity = 0.34 * (0.85 + Math.sin(T * 7.3) * 0.15) * PWR.candle;
+      if (cake.userData.candleLight) cake.userData.candleLight.intensity = 0.45 * (0.85 + Math.sin(T * 7.3) * 0.15) * PWR.candle;
     });
   }
 
