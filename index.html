@@ -188,6 +188,7 @@
   background:rgba(255,251,240,.66); border:1px solid rgba(150,106,62,.20);
   box-shadow:0 2px 5px rgba(120,86,48,.10), inset 0 1px 0 rgba(255,255,255,.6); transition:.16s; }
 .bk-item:hover{ background:#fffdf5; border-color:rgba(168,58,48,.42); transform:translateX(2px); }
+.bk-item.bk-mine{ background:rgba(255,250,232,.92); border-color:rgba(168,58,48,.46); box-shadow:0 2px 6px rgba(168,58,48,.16), inset 0 1px 0 rgba(255,255,255,.7); }
 .bk-no{ font-size:10px; line-height:1.5; color:rgba(148,110,66,.72); font-family:ui-monospace,monospace;
   border-right:1px solid rgba(150,106,62,.26); padding-right:7px; margin-top:1px; }
 .bk-body{ display:flex; flex-direction:column; gap:2px; flex:1; }
@@ -2743,6 +2744,21 @@ function wishHeal(list) {
 }
 
 const WISH_KEY = 'shiluo_wish_tree_v4';   // 换 key：旧的本机测试签不再加载
+/* 记下"我在这台设备上挂过的签"，用来把自己挂的签一直置顶（不动签本身，只影响我这边的显示顺序） */
+const MINE_KEY = 'shiluo_wish_mine';
+function myIds() {
+  try { const a = JSON.parse(localStorage.getItem(MINE_KEY) || '[]'); return Array.isArray(a) ? a : []; }
+  catch (e) { return []; }
+}
+function recordMine(id) {
+  if (!id) return;
+  try {
+    const a = myIds();
+    if (a.indexOf(id) >= 0) return;
+    a.unshift(id);
+    localStorage.setItem(MINE_KEY, JSON.stringify(a.slice(0, 300)));
+  } catch (e) { }
+}
 
 /* 树上预置签：只有队内三张，各写各的，不排版 */
 function seedWishes() {
@@ -2764,17 +2780,31 @@ function seedWishes() {
       text: '明天采访能别戴那顶帽子吗，镜头里跟逃犯一样。……生日快乐。' }
   ];
 }
-/* 合并：预置签 + 云端签 + 本机还没传上去的签（按 id / 内容去重） */
+/* 合并：预置签 + 云端签 + 本机还没传上去的签；只按 id 去重，绝不丢签 */
+const PRESET_ORDER = ['余邃', '宸火', 'Puppy', '老乔', '顾乾', '瓦瓦', '周火'];
+function orderOfPreset(w) {
+  const i = PRESET_ORDER.indexOf(String(w.name || ''));
+  return i < 0 ? 99 : i;
+}
 function wishMerge(remote, mine) {
-  const all = seedWishes().concat(remote || []);
+  const all = seedWishes().slice();
+  (remote || []).forEach(w => {
+    if (!w || !w.id) return;
+    if (all.some(x => x.id === w.id)) return;
+    all.push(w);
+  });
   (mine || []).forEach(w => {
     if (!w || !w.id) return;
     if (all.some(x => x.id === w.id)) return;
-    if (all.some(x => !x.preset && x.text === w.text && x.name === w.name)) return;
     all.push(w);
   });
-  // 统一按时间倒序：最新的签永远在最前，预置签自然往下沉
-  all.sort((a, b) => (Number(b.ts) || 0) - (Number(a.ts) || 0));
+  // 排序：7 张预置签固定在最前（001–007），其余按发布先后排，序号从此不再变动
+  all.sort((a, b) => {
+    if (a.preset && b.preset) return orderOfPreset(a) - orderOfPreset(b);
+    if (a.preset) return -1;
+    if (b.preset) return 1;
+    return (Number(a.ts) || 0) - (Number(b.ts) || 0);
+  });
   return all;
 }
 
@@ -2788,6 +2818,8 @@ const Wishes = {
     try { localStorage.setItem(WISH_KEY, JSON.stringify((list || []).filter(x => !x.preset))); } catch (e) { }
   },
   async list() {
+    const local = this.readMine();
+    local.forEach(w => recordMine(w.id));   // 本机缓存里的都是我挂的，补记一下，老签也能置顶
     // 十分钟内读过的云端结果直接用，省下当天的请求额度
     const cached = cachedRemote();
     if (cached) {
@@ -2806,13 +2838,14 @@ const Wishes = {
   },
   async add(w) {
     this.cache.push(w);
+    recordMine(w.id);            // 记住"这条是我在这台设备上挂的"，之后一直置顶
     const mine = this.readMine();
     mine.push(Object.assign({}, w, { pending: true }));
     this.writeMine(mine);
     // 先取云端最新再整份写回，避免盖掉别人刚挂的
     const remote = (await wishPull()) || [];
     const merged = remote.slice();
-    if (!merged.some(x => x.id === w.id) && !merged.some(x => x.text === w.text && x.name === w.name)) merged.push(w);
+    if (!merged.some(x => x.id === w.id)) merged.push(w);
     const ok = await wishPush(merged);
     if (ok) {
       const m2 = this.readMine().map(x => Object.assign({}, x, { pending: false }));
@@ -2828,7 +2861,7 @@ const Wishes = {
     const remote = (await wishPull()) || [];
     const merged = remote.slice();
     pend.forEach(w => {
-      if (!merged.some(x => x.id === w.id) && !merged.some(x => x.text === w.text && x.name === w.name)) merged.push(w);
+      if (!merged.some(x => x.id === w.id)) merged.push(w);
     });
     const ok = await wishPush(merged);
     if (ok) this.writeMine(mine.map(x => Object.assign({}, x, { pending: false })));
@@ -3336,6 +3369,7 @@ function closeReply() {
     sfx('wish');
     const w = { id: 'w' + Date.now(), text: v.slice(0, 32), name: wishNick(), mine: true, ts: Date.now() };
     Wishes.add(w);
+    renderBook();                 // 新挂的立刻进签册，序号按全局顺序算出来
     if (TREE.pivots.length >= DISPLAY_MAX) {
       const rec = TREE.pivots.shift();
       const card = rec.pivot.children[1];
@@ -3380,12 +3414,12 @@ function rerollTags() {
 /* ---------- 签册：全部签都在这里（几百张也能翻） ---------- */
 const BOOK_PAGE = 40;
 let bkShown = 0;
-function bkRow(w, i) {
+function bkRow(w, no) {
   const row = document.createElement('div');
   row.className = 'bk-item';
-  const no = document.createElement('span');
-  no.className = 'bk-no';
-  no.textContent = String(i + 1).padStart(3, '0');
+  const nu = document.createElement('span');
+  nu.className = 'bk-no';
+  nu.textContent = String(no).padStart(3, '0');
   const body = document.createElement('span');
   body.className = 'bk-body';
   const txt = document.createElement('span');
@@ -3395,7 +3429,8 @@ function bkRow(w, i) {
   nm.className = 'bk-name';
   nm.textContent = '—— ' + (w.name || '匿名');
   body.appendChild(txt); body.appendChild(nm);
-  row.appendChild(no); row.appendChild(body);
+  row.appendChild(nu); row.appendChild(body);
+  if (myIds().indexOf(w.id) >= 0) row.classList.add('bk-mine');
   row.addEventListener('click', () => {
     closeBook();
     openReply(w);
@@ -3406,7 +3441,13 @@ function bkRow(w, i) {
 function renderBook() {
   const list = document.getElementById('bkList');
   if (!list) return;
-  const all = Wishes.cache.slice().sort((a, b) => (b.ts || 0) - (a.ts || 0));
+  // 编号固定：Wishes.cache 已经按 001…n 排好（预置 7 张在最前，其余按发布先后）
+  const numbered = Wishes.cache.map((w, i) => ({ w: w, no: i + 1 }));
+  const mine = myIds();
+  // 显示顺序：我在这台设备上挂的永远在最上面，但序号保持它的真实编号
+  const mineRows = numbered.filter(r => mine.indexOf(r.w.id) >= 0);
+  const restRows = numbered.filter(r => mine.indexOf(r.w.id) < 0);
+  const all = mineRows.concat(restRows);
   list.innerHTML = '';
   list.scrollTop = 0;
   bkShown = 0;
@@ -3415,7 +3456,7 @@ function renderBook() {
   const more = document.getElementById('bkMore');
   const paint = () => {
     const end = Math.min(all.length, bkShown + BOOK_PAGE);
-    for (let i = bkShown; i < end; i++) list.appendChild(bkRow(all[i], i));
+    for (let i = bkShown; i < end; i++) list.appendChild(bkRow(all[i].w, all[i].no));
     bkShown = end;
     if (more) {
       more.style.display = bkShown < all.length ? 'block' : 'none';
