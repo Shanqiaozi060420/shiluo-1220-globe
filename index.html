@@ -2782,10 +2782,10 @@ async function cbAdd(w) {
   } catch (e) { return false; }
 }
 
-/* ---------- 回签 AI：隐藏接口 ----------
-   默认走本地规则回复，一个 token 都不花；
-   只有带暗号打开（?rkey=你的暗号 或 #reply）才走 AI。
-   模型 key 只存在云函数里，页面里没有 key，别人偷不到也刷不动。 */
+/* ---------- 回签 AI：每条留言都真调一次模型 ----------
+   单次请求受云函数 3 秒上限约束，超时只算"没赶上"，不算失败；
+   没赶上的自动进队列，页面空闲时一遍遍补，直到拿到回签为止。
+   模型 key 只存在云函数里，页面里没有 key。 */
 const REPLY_AI = (function () {
   let code = 'open';
   try {
@@ -2794,18 +2794,102 @@ const REPLY_AI = (function () {
     if (code && code !== 'open') localStorage.setItem('shiluo_rkey', code);
   } catch (e) { }
   return { on: true, code: code };
-})();const REPLY_ACACHE = 'shiluo_reply_ai';
+})();
+const REPLY_ACACHE = 'shiluo_reply_ai';
+const REPLY_QKEY = 'shiluo_reply_q';
 function replyAiCache() {
   try { return JSON.parse(localStorage.getItem(REPLY_ACACHE) || '{}') || {}; } catch (e) { return {}; }
 }
 function replyAiSave(obj) {
   try {
     const ks = Object.keys(obj);
-    if (ks.length > 200) ks.slice(0, ks.length - 200).forEach(k => { delete obj[k]; });
+    if (ks.length > 300) ks.slice(0, ks.length - 300).forEach(k => { delete obj[k]; });
     localStorage.setItem(REPLY_ACACHE, JSON.stringify(obj));
   } catch (e) { }
 }
-/* 同一张签只花一次 token：命中缓存直接用；fresh=true 才重新生成 */
+function replyQueueRead() {
+  try { return JSON.parse(localStorage.getItem(REPLY_QKEY) || '[]') || []; } catch (e) { return []; }
+}
+function replyQueueWrite(arr) {
+  try { localStorage.setItem(REPLY_QKEY, JSON.stringify(arr.slice(-120))); } catch (e) { }
+}
+/* 一次请求只干一件事：不管成功失败都必须尽快返回，绝不拖到页面卡住 */
+async function aiOnce(wish) {
+  const txt = String((wish && wish.text) || '').slice(0, 48);
+  if (!txt) return null;
+  try {
+    const r = await fetchT(CB_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+      body: JSON.stringify({
+        act: 'reply', text: txt,
+        name: String((wish && wish.name) || '').slice(0, 12),
+        k: 'open'
+      })
+    }, 20000);
+    if (!r.ok) return null;
+    const j = await r.json();
+    if (!j || !j.ok || !j.line) return null;
+    return { who: '时洛', line: String(j.line).slice(0, 40) };
+  } catch (e) { return null; }
+}
+/* 拿到回签：写缓存 + 顺手改写屏幕上正在显示的那张 */
+function aiApply(id, out) {
+  const ck = String(id || '');
+  if (!ck || !out) return;
+  const c = replyAiCache();
+  c[ck] = out;
+  replyAiSave(c);
+  if (typeof replyCard !== 'undefined' && replyCard && replyCard.wish &&
+    String(replyCard.wish.id || '') === ck) setReplySay(replyCard, out.line, out.who);
+  if (typeof curWish !== 'undefined' && curWish &&
+    String(curWish.id || '') === ck) {
+    const el = document.getElementById('rbReply');
+    if (el) el.textContent = out.line;
+  }
+}
+function aiEnqueue(wish) {
+  const id = String((wish && wish.id) || (wish && wish.text) || '').slice(0, 80);
+  if (!id) return;
+  const q = replyQueueRead();
+  if (q.some(o => o.id === id)) return;
+  q.push({
+    id: id,
+    text: String((wish && wish.text) || '').slice(0, 48),
+    name: String((wish && wish.name) || '').slice(0, 12),
+    tries: 0
+  });
+  replyQueueWrite(q);
+}
+let aiBusy = false;
+async function aiPump() {
+  if (aiBusy) return;
+  const q = replyQueueRead();
+  if (!q.length) return;
+  aiBusy = true;
+  try {
+    const it = q[0];
+    const cache = replyAiCache();
+    if (cache[it.id] && cache[it.id].line) {
+      q.shift(); replyQueueWrite(q); return;
+    }
+    const out = await aiOnce(it);
+    if (out) {
+      aiApply(it.id, out);
+      q.shift(); replyQueueWrite(q); return;
+    }
+    it.tries = (it.tries || 0) + 1;
+    if (it.tries >= 40) q.shift(); else q[0] = it;
+    replyQueueWrite(q);
+  } finally { aiBusy = false; }
+}
+setInterval(function () {
+  try {
+    if (document.visibilityState === 'hidden') return;
+    aiPump();
+  } catch (e) { }
+}, 2000);
+/* 主路径：缓存 → 快试两次 → 没赶上就排队（页面照常往下走，不等） */
 async function aiReply(wish, fresh) {
   if (!REPLY_AI.on) return null;
   const txt = String((wish && wish.text) || '').slice(0, 48);
@@ -2813,32 +2897,14 @@ async function aiReply(wish, fresh) {
   const ck = String((wish && wish.id) || txt);
   const cache = replyAiCache();
   if (!fresh && cache[ck] && cache[ck].line) return cache[ck];
-  const payload = JSON.stringify({
-    act: 'reply', text: txt,
-    name: String((wish && wish.name) || '').slice(0, 12),
-    k: REPLY_AI.code
-  });
-  for (let attempt = 0; attempt < 5; attempt++) {
-    try {
-      const r = await fetchT(CB_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
-        body: payload
-      }, 20000);
-      if (r.ok) {
-        const j = await r.json();
-        if (!j || !j.ok || !j.line) return null;
-        const out = { who: '时洛', line: String(j.line).slice(0, 40) };
-        cache[ck] = out;
-        replyAiSave(cache);
-        return out;
-      }
-    } catch (e) { }
-    await new Promise((res) => setTimeout(res, 200));
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const out = await aiOnce(wish);
+    if (out) { aiApply(ck, out); return out; }
+    await new Promise((res) => setTimeout(res, 120));
   }
+  aiEnqueue(wish);
   return null;
-}
-/* 换一句：把桌上这张回签原地改写，署名跟着角色换 */
+}/* 换一句：把桌上这张回签原地改写，署名跟着角色换 */
 function setReplySay(card, line, who) {
   if (!card || !line) return;
   const tex = makeTagTexture(line, who || '时洛');
