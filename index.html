@@ -2813,24 +2813,30 @@ async function aiReply(wish, fresh) {
   const ck = String((wish && wish.id) || txt);
   const cache = replyAiCache();
   if (!fresh && cache[ck] && cache[ck].line) return cache[ck];
-  try {
-    const r = await fetchT(CB_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
-      body: JSON.stringify({
-        act: 'reply', text: txt,
-        name: String((wish && wish.name) || '').slice(0, 12),
-        k: REPLY_AI.code
-      })
-    }, 20000);
-    if (!r.ok) return null;
-    const j = await r.json();
-    if (!j || !j.ok || !j.line) return null;
-    const out = { who: '时洛', line: String(j.line).slice(0, 40) };
-    cache[ck] = out;
-    replyAiSave(cache);
-    return out;
-  } catch (e) { return null; }
+  const payload = JSON.stringify({
+    act: 'reply', text: txt,
+    name: String((wish && wish.name) || '').slice(0, 12),
+    k: REPLY_AI.code
+  });
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const r = await fetchT(CB_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+        body: payload
+      }, 20000);
+      if (r.ok) {
+        const j = await r.json();
+        if (!j || !j.ok || !j.line) return null;
+        const out = { who: '时洛', line: String(j.line).slice(0, 40) };
+        cache[ck] = out;
+        replyAiSave(cache);
+        return out;
+      }
+    } catch (e) { }
+    await new Promise((res) => setTimeout(res, 300));
+  }
+  return null;
 }
 /* 换一句：把桌上这张回签原地改写，署名跟着角色换 */
 function setReplySay(card, line, who) {
