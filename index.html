@@ -2848,7 +2848,12 @@ function aiApply(id, out) {
     if (el) el.textContent = out.line;
   }
 }
-function aiEnqueue(wish) {
+function aiFallback(it) {
+  if (!it || !it.id) return;
+  const line = replyFor(it.text);
+  if (!line) return;
+  aiApply(it.id, { who: '时洛', line: line });
+}function aiEnqueue(wish) {
   const id = String((wish && wish.id) || (wish && wish.text) || '').slice(0, 80);
   if (!id) return;
   const q = replyQueueRead();
@@ -2879,7 +2884,7 @@ async function aiPump() {
       q.shift(); replyQueueWrite(q); return;
     }
     it.tries = (it.tries || 0) + 1;
-    if (it.tries >= 40) q.shift(); else q[0] = it;
+    if (it.tries >= 40) { aiFallback(it); q.shift(); } else q[0] = it;
     replyQueueWrite(q);
   } finally { aiBusy = false; }
 }
@@ -3375,7 +3380,7 @@ function dropReplyCard(wish) {
     if (old.tex) old.tex.dispose();
   }
   sfx('paper');
-  const say = replyFor(wish && wish.text);
+  const say = REPLY_AI.on ? '正在回复中…' : replyFor(wish && wish.text);
   // 和树上牌签同一套贴图：木牌 + 竖排字 + 署名
   const tex = makeTagTexture(say, '时洛');
   const mat = new THREE.MeshStandardMaterial({
@@ -3552,7 +3557,10 @@ function openReply(wish) {
     if (rb) rb.textContent = wish.preset ? '这张是队友留的，没有回签。' : '这张是别人留的，回签只落在你自己写的那张上。';
     if (nx) nx.style.display = 'none';
   } else {
-    if (rb) rb.textContent = replyFor(wish && wish.text);
+    if (rb) {
+      const c0 = REPLY_AI.on ? replyAiCache()[String((wish && wish.id) || '')] : null;
+      rb.textContent = (c0 && c0.line) ? c0.line : (REPLY_AI.on ? '正在回复中…' : replyFor(wish && wish.text));
+    }
     if (nx) nx.style.display = '';
     if (REPLY_AI.on) {
       const mineId = (wish && wish.id) || '';
@@ -3570,6 +3578,8 @@ function nextReply() {
   if (!curWish) return;
   const w = curWish;
   if (REPLY_AI.on) {
+    const elp = document.getElementById('rbReply');
+    if (elp) elp.textContent = '正在回复中…';
     aiReply(w, true).then(r => {
       if (!r || !curWish || String(curWish.id || '') !== String(w.id || '')) return;
       const el = document.getElementById('rbReply');
