@@ -2622,14 +2622,18 @@ function replyFor(text) {
   return arr[(Math.random() * arr.length) | 0];
 }
 
-/* ---------- 云端签册：主端读写 + 备用端镜像 ----------
-   api.restful-api.dev 免费额度是每 IP 每 24 小时 50 次请求，所以：
-   读：本机缓存 10 分钟内不重复打云端；写：主备各写一次，任意一端成功就算没丢。 */
-const WISH_SRV  = 'https://api.restful-api.dev/objects/ff808181a2289a8e01a26036a9c85e4c';
-const WISH_SRV2 = 'https://api.restful-api.dev/objects/ff808181a2289a8e01a2607e5d7e63de';
+/* ---------- 云端签册：分片存储 ----------
+   单对象请求体有约 1KB 上限（超了直接 500，8 条就把桶塞满）。
+   现在拆成"索引 + 若干页"：每页只装到 640 字节以内，塞不下就开新页；
+   索引对象里只存各页的对象 id，读者看到的还是一本连续签册。 */
+const OAPI = 'https://api.restful-api.dev/objects/';
+const WISH_SRV  = OAPI + 'ff808181a2289a8e01a26036a9c85e4c';   // 第 0 页（旧桶，已满，只读续用）
+const WISH_SRV2 = OAPI + 'ff808181a2289a8e01a2607e5d7e63de';   // 最近一页的镜像备份
+const WISH_IDX  = OAPI + 'ff808181a2289a8e01a268835bf15015';   // 索引：{pages:[页id,...]}
+const PAGE_MAX  = 640;
 const NICK_KEY = 'shiluo_wish_nick';
-const PULL_KEY = 'shiluo_wish_remote';   // 上一次云端读到的签 + 时间，省配额用
-const FRESH_MS = 600000;                 // 十分钟
+const PULL_KEY = 'shiluo_wish_remote';
+const FRESH_MS = 600000;
 
 function wishNick() {
   let v = '';
@@ -2655,7 +2659,7 @@ function wishClean(arr) {
 }
 
 let SERVER_OK = true;
-let LIMIT_UNTIL = 0;    // 撞到 429 就冷却十分钟，别把当天配额白烧
+let LIMIT_UNTIL = 0;
 let PRIMARY_DOWN = false;
 
 async function fetchT(url, opt, ms) {
@@ -2666,82 +2670,163 @@ async function fetchT(url, opt, ms) {
 }
 
 function bust(url) {
-  return url + '?t=' + Date.now() + '&r=' + ((Math.random() * 1e6) | 0);
+  return url + (url.indexOf('?') >= 0 ? '&' : '?') + 't=' + Date.now() + '&r=' + ((Math.random() * 1e6) | 0);
 }
 
 function quotaLeft() { return Date.now() >= LIMIT_UNTIL; }
 
 function noteStatus(res) {
-  // 这个接口超额时返回的是 405，不是 429，两个都当限流处理
   if (res && (res.status === 429 || res.status === 405)) LIMIT_UNTIL = Date.now() + 15 * 60000;
 }
 
-/* 读一个端点：单次尝试，不重试，省配额 */
-async function readOne(url) {
+function pageBytes(list) {
+  try { return new TextEncoder().encode(JSON.stringify({ wishes: list })).length; }
+  catch (e) { return JSON.stringify({ wishes: list }).length; }
+}
+
+async function readObj(url, ms) {
+  if (!quotaLeft()) return null;
   try {
-    const r = await fetchT(bust(url), { cache: 'no-store' }, 6000);
+    const r = await fetchT(bust(url), { cache: 'no-store' }, ms || 6500);
     noteStatus(r);
     if (!r.ok) return null;
-    const j = await r.json();
-    return wishClean(j && j.data && j.data.wishes);
+    return await r.json();
   } catch (e) { return null; }
 }
 
-/* 读：先主端，主端没读到再找备用端 */
-async function wishPull() {
-  if (!quotaLeft()) { SERVER_OK = false; return null; }
-  const main = await readOne(WISH_SRV);
-  if (main) {
-    PRIMARY_DOWN = false; SERVER_OK = true;
-    try { localStorage.setItem(PULL_KEY, JSON.stringify({ ts: Date.now(), list: main })); } catch (e) { }
-    return main;
-  }
-  PRIMARY_DOWN = true;
-  const bak = await readOne(WISH_SRV2);
-  SERVER_OK = !!bak;
-  if (bak) { try { localStorage.setItem(PULL_KEY, JSON.stringify({ ts: Date.now(), list: bak })); } catch (e) { } }
-  return bak;
-}
-
-/* 本机缓存里的上一次云端结果（十分钟内直接用，不打网络） */
-function cachedRemote() {
-  try {
-    const o = JSON.parse(localStorage.getItem(PULL_KEY) || 'null');
-    if (!o || !Array.isArray(o.list)) return null;
-    if (Date.now() - Number(o.ts || 0) > FRESH_MS) return null;
-    return o.list;
-  } catch (e) { return null; }
-}
-
-/* 写一个端点：单次尝试 */
-async function writeOne(url, list) {
-  const body = { name: 'shiluo1220wishes', data: { wishes: list } };
+async function writeObj(url, body, ms) {
+  if (!quotaLeft()) return false;
   try {
     const r = await fetchT(url, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body)
-    }, 8000);
+    }, ms || 8000);
     noteStatus(r);
-    return !!r.ok;
+    return r.ok;
   } catch (e) { return false; }
 }
 
-/* 写：主端、备用端各写一次，任意一端成功就算签没丢 */
-async function wishPush(list) {
-  if (!quotaLeft()) { SERVER_OK = false; return false; }
-  const res = await Promise.all([writeOne(WISH_SRV, list), writeOne(WISH_SRV2, list)]);
-  SERVER_OK = res.some(Boolean);
-  if (res[0]) PRIMARY_DOWN = false;
-  if (SERVER_OK) { try { localStorage.setItem(PULL_KEY, JSON.stringify({ ts: Date.now(), list: list })); } catch (e) { } }
-  return SERVER_OK;
+async function readIndex() {
+  const j = await readObj(WISH_IDX);
+  if (!j || !j.data || !Array.isArray(j.data.pages)) return null;
+  return j.data.pages.map(String).filter(x => x);
+}
+async function writeIndex(pages) {
+  return writeObj(WISH_IDX, { name: 'shiluo1220wishes_idx', data: { pages: pages } });
+}
+async function readPage(id) {
+  const j = await readObj(OAPI + id);
+  if (!j || !j.data) return null;
+  return wishClean(j.data.wishes);
+}
+async function writePage(id, list) {
+  return writeObj(OAPI + id, { name: 'shiluo1220wishes_p', data: { wishes: list } });
+}
+async function makePage() {
+  if (!quotaLeft()) return null;
+  try {
+    const r = await fetchT(OAPI, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'shiluo1220wishes_p', data: { wishes: [] } })
+    }, 8000);
+    noteStatus(r);
+    if (!r.ok) return null;
+    const j = await r.json();
+    return j && j.id ? String(j.id) : null;
+  } catch (e) { return null; }
 }
 
-/* 主端刚才没读到、但备用端有数据：把整份补回主端，两端重新对齐 */
-function wishHeal(list) {
-  if (!PRIMARY_DOWN || !list || !quotaLeft()) return;
-  writeOne(WISH_SRV, list).then(ok => { if (ok) PRIMARY_DOWN = false; }).catch(() => { });
+/* ---------- 腾讯云开发（CloudBase 网关代理，正式库） ---------- */
+const CB_URL = 'https://shiluo1220-d1gu635r26f22591f-1494525718.ap-shanghai.app.tcloudbase.com/wish';
+function cbReady() { return !!CB_URL; }
+async function cbPull() {
+  try {
+    const r = await fetchT(CB_URL + '?t=' + Date.now(), { headers: { 'Accept': 'application/json' }, cache: 'no-store' }, 12000);
+    noteStatus(r);
+    if (!r.ok) return null;
+    const arr = await r.json();
+    if (!Array.isArray(arr) || !arr.length) return null;
+    SERVER_OK = true;
+    try { localStorage.setItem(PULL_KEY, JSON.stringify({ ts: Date.now(), list: wishClean(arr) })); } catch (e) { }
+    return wishClean(arr);
+  } catch (e) { return null; }
 }
+async function cbAdd(w) {
+  try {
+    const body = {
+      id: String(w.id),
+      name: String(w.name || '路过的网友').slice(0, 12),
+      text: String(w.text || '').slice(0, 48),
+      ts: Number(w.ts) || Date.now()
+    };
+    const r = await fetchT(CB_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+      body: JSON.stringify(body)
+    }, 10000);
+    noteStatus(r);
+    return r.ok || r.status === 409;
+  } catch (e) { return false; }
+}
+
+/* 读整本：索引 → 逐页读 → 按 id 去重 */
+async function wishPullAll() {
+  if (cbReady()) return cbPull();
+  const pages = await readIndex();
+  if (!pages || !pages.length) return null;
+  const out = [];
+  const seen = {};
+  for (let i = 0; i < pages.length; i++) {
+    const list = await readPage(pages[i]);
+    if (!list) continue;
+    list.forEach(w => { if (!seen[w.id]) { seen[w.id] = 1; out.push(w); } });
+  }
+  if (!out.length) return null;
+  SERVER_OK = true;
+  try { localStorage.setItem(PULL_KEY, JSON.stringify({ ts: Date.now(), list: out })); } catch (e) { }
+  return out;
+}
+
+/* 追加一条：塞得进最后一页就塞，塞不下开新页并更新索引；顺带镜像到旧备份对象 */
+async function wishAppend(w) {
+  if (cbReady()) return cbAdd(w);
+  if (!quotaLeft()) return false;
+  const pages = await readIndex();
+  if (!pages || !pages.length) return false;
+  const lastId = pages[pages.length - 1];
+  const last = await readPage(lastId);
+  if (!last) return false;
+  if (last.some(x => x.id === w.id)) return true;
+
+  const one = wishClean([w])[0] || w;
+  const grow = last.concat([one]);
+
+  if (pageBytes(grow) <= PAGE_MAX) {
+    if (!(await writePage(lastId, grow))) return false;
+    writeObj(WISH_SRV2, { name: 'shiluo1220wishes_p', data: { wishes: grow } }).catch(() => { });
+    try { localStorage.setItem(PULL_KEY, JSON.stringify({ ts: Date.now(), list: grow })); } catch (e) { }
+    return true;
+  }
+
+  const nid = await makePage();
+  if (!nid) return false;
+  if (!(await writePage(nid, [one]))) return false;
+  if (!(await writeIndex(pages.concat([nid]))) ) return false;
+  writeObj(WISH_SRV2, { name: 'shiluo1220wishes_p', data: { wishes: [one] } }).catch(() => { });
+  return true;
+}
+
+/* 兜底：整体写回最后一页（正常流程不用） */
+async function wishPush(list) {
+  const pages = await readIndex();
+  if (!pages || !pages.length) return false;
+  if (pageBytes(list) > PAGE_MAX) return false;
+  return writePage(pages[pages.length - 1], list);
+}
+
+function wishHeal(list) { /* 分片后不需要整体对齐 */ }
 
 const WISH_KEY = 'shiluo_wish_tree_v4';   // 换 key：旧的本机测试签不再加载
 /* 记下"我在这台设备上挂过的签"，用来把自己挂的签一直置顶（不动签本身，只影响我这边的显示顺序） */
@@ -2819,56 +2904,46 @@ const Wishes = {
   },
   async list() {
     const local = this.readMine();
-    local.forEach(w => recordMine(w.id));   // 本机缓存里的都是我挂的，补记一下，老签也能置顶
-    // 十分钟内读过的云端结果直接用，省下当天的请求额度
+    local.forEach(w => recordMine(w.id));
     const cached = cachedRemote();
     if (cached) {
       this.cache = wishMerge(cached, this.readMine());
       this.flush();
       return this.cache;
     }
-    const remote = await wishPull();
+    const remote = await wishPullAll();
     const mine = this.readMine();
     this.cache = wishMerge(remote || [], mine);
-    // 有一端刚才没读到：把合并后的整份补写回去，两端重新对齐
-    if (remote) wishHeal(remote);
-    // 有电的时候顺手把之前没传上去的签补传
     if (remote) this.flush();
     return this.cache;
   },
   async add(w) {
     this.cache.push(w);
-    recordMine(w.id);            // 记住"这条是我在这台设备上挂的"，之后一直置顶
+    recordMine(w.id);
     const mine = this.readMine();
     mine.push(Object.assign({}, w, { pending: true }));
     this.writeMine(mine);
-    // 先取云端最新再整份写回，避免盖掉别人刚挂的
-    const remote = (await wishPull()) || [];
-    const merged = remote.slice();
-    if (!merged.some(x => x.id === w.id)) merged.push(w);
-    const ok = await wishPush(merged);
-    if (ok) {
-      const m2 = this.readMine().map(x => Object.assign({}, x, { pending: false }));
-      this.writeMine(m2);
-    }
+    // 只追加这一条；读不到云端就留在本机，绝不用空列表整份覆盖
+    const ok = await wishAppend(w);
+    if (ok) this.writeMine(this.readMine().map(x => Object.assign({}, x, { pending: false })));
     return ok;
   },
-  /* 把本机 pending 的签补传上去；云端挂了就等下一轮 */
   async flush() {
     const mine = this.readMine();
     const pend = mine.filter(x => x.pending);
     if (!pend.length) return true;
-    const remote = (await wishPull()) || [];
-    const merged = remote.slice();
-    pend.forEach(w => {
-      if (!merged.some(x => x.id === w.id)) merged.push(w);
-    });
-    const ok = await wishPush(merged);
-    if (ok) this.writeMine(mine.map(x => Object.assign({}, x, { pending: false })));
-    return ok;
+    const remote = await wishPullAll();
+    if (!remote) return false;          // 读不到云端不写
+    let all = true;
+    for (const w of pend) {
+      if (remote.some(x => x.id === w.id)) continue;
+      if (!(await wishAppend(w))) all = false;
+    }
+    if (all) this.writeMine(this.readMine().map(x => Object.assign({}, x, { pending: false })));
+    return all;
   },
   async refresh() {
-    const remote = await wishPull();
+    const remote = await wishPullAll();
     if (!remote) return false;
     const mine = this.readMine();
     this.cache = wishMerge(remote, mine);
@@ -3367,8 +3442,8 @@ function closeReply() {
     close();
     if (!v) return;
     sfx('wish');
-    const w = { id: 'w' + Date.now(), text: v.slice(0, 32), name: wishNick(), mine: true, ts: Date.now() };
-    Wishes.add(w);
+    const w = { id: 'w' + Date.now(), text: v.slice(0, 48), name: wishNick(), mine: true, ts: Date.now() };
+    const _sync = Wishes.add(w);
     renderBook();                 // 新挂的立刻进签册，序号按全局顺序算出来
     if (TREE.pivots.length >= DISPLAY_MAX) {
       const rec = TREE.pivots.shift();
@@ -3382,6 +3457,10 @@ function closeReply() {
     updateWishTip();
     showTip('挂上了 · 时洛的回签落在桌上',
       window.innerWidth / 2 - 108, window.innerHeight - 215);
+    _sync.then(ok => {
+      if (!ok) showTip('这条只存在你这台手机 · 下次打开会自动补传',
+        window.innerWidth / 2 - 150, window.innerHeight - 215);
+    });
   });
   const cancel = document.getElementById('weCancel');
   if (cancel) cancel.addEventListener('click', close);
@@ -3733,11 +3812,11 @@ function applyInner() {
   });
   innerLamp.intensity = (S.inner ? 0.95 : 0.0) * PWR.warm;
   interiors.forEach(o => o.candles.forEach(cake => {
-    const on = S.candle && o === cur;
-    cake.userData.flames.forEach(f => {
-      f.flame.visible = on;
-      f.halo.material.opacity = on ? 0.7 : 0;
-    });
+      const on = S.candle && o === cur;
+      cake.userData.flames.forEach(f => {
+        f.flame.visible = on;
+        f.halo.material.opacity = on ? 0.7 : 0;
+      });
     if (cake.userData.candleLight) cake.userData.candleLight.intensity = on ? 0.45 * PWR.candle : 0;
   }));
 }
