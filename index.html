@@ -3260,7 +3260,13 @@ function buildTree() {
   g.add(hit);
   TREE.hit.push(hit);
 
-  Wishes.list().then(() => { refreshTags(false); updateWishTip(); });
+  // 开局先挂本地这批（预置签 + 本机挂过的签），不等云端；云端回来再补
+  try {
+    if (!Wishes.cache.length) Wishes.cache = wishMerge(cachedRemote() || [], Wishes.readMine());
+  } catch (e) { }
+  try { refreshTags(false); updateWishTip(); } catch (e) { }
+  Wishes.list().then(() => { refreshTags(false); updateWishTip(); })
+    .catch(() => { try { refreshTags(false); updateWishTip(); } catch (e) { } });
 }
 
 function seg(a, b, r0, r1, mat, parent) {
