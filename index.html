@@ -2580,39 +2580,50 @@ const WISH_TREE_SCALE = 0.62;
 const DISPLAY_MAX = 7;                       // 树上最多同时挂几张
 const TREE = { group: null, pivots: [], hit: [], top: 1.6 };
 
-/* 时洛会怎么回 —— 只回网友读者真正留下来那张签（冷话少、嘴硬护短、不接夸） */
+/* 时洛会怎么回 —— 只回网友读者真正留下来那张签（傲娇、嘴硬但护短、会管人） */
 const REPLY_BANK = [
   {
     k: ['生日', '快乐', '生快', 'happy', '生辰', '长大'],
-    v: ['嗯，谢了。', '生日而已，不用搞这么大。', '蛋糕我自己会切，你别抢。']
+    v: ['行了。蛋糕我自己切。', '知道了，记着呢。', '生日而已，别搞得比我还忙。', '行，这天归我。']
   },
   {
-    k: ['时神', '厉害', '帅', '强', '粉丝', '喜欢', '爱你', '加油', '支持'],
-    v: ['别夸，下把就崩。', '厉害？常规赛还行。', '喜欢我可以，别送东西。']
+    k: ['时神', '厉害', '帅', '强', '粉丝', '喜欢', '爱你', '老公', '嫁', '娶', '心动', '表白'],
+    v: ['少吹。你那分段先打上来。', '喜欢可以，别送东西，钱留着。', '想什么呢。先把比赛看完。', '夸两句就够了，我听着还行。']
   },
   {
     k: ['队长', '余邃', '久久', '在一起', '磕', 'cp'],
-    v: ['……别在这提他。', '他管得比我教练还多。', '看你的，别@他。']
+    v: ['磕就磕，别@我。', '他在旁边，你问他去。', '嗯。他挺好，我也没打算换。', '我俩的事，不用你操心。']
   },
   {
     k: ['赢', '冠军', '决赛', '八强', '夺冠', 'mvp', '第一', '比赛'],
-    v: ['冠军不是喊出来的。', '回放自己看。', '八强见。']
+    v: ['冠军不是喊出来的。', '回放自己看，别问我。', '行不行开赛看，说早了没意思。', '赢了再说，先别吹我。']
   },
   {
-    k: ['手', '伤', '熬夜', '睡', '身体', '健康', '胃', '累'],
-    v: ['手没事。', '别学营销号说话。', '练完就睡，行了吧。']
+    k: ['手', '伤', '熬夜', '睡', '身体', '健康', '胃', '累', '几点', '饭'],
+    v: ['敷过了。你也早点睡。', '几点了。去睡，我这边收了。', '吃了。柠檬茶碍着你了。', '手没事。真疼我会说。']
   },
   {
-    k: ['菜', '垃圾', '滚', '丑', '讨厌', '拉了'],
-    v: ['骂得对，那把是我菜。', 'ID记下了。', '你上，我看。']
+    k: ['菜', '垃圾', '滚', '丑', '讨厌', '拉了', '不行'],
+    v: ['我菜。你上来打一把？', '骂得对，那把是我菜。', 'ID记下了。', '就这？继续说，我听着。']
   },
   {
     k: ['抽', '翻牌', '看我', '选我', '求'],
-    v: ['翻了。', '抽你干嘛。', '算你运气好。']
+    v: ['翻了。就这样。', '抽你干嘛，字写得还行。', '算你运气好。', '排队，前面还有人。']
+  },
+  {
+    k: ['礼物', '寄', '花钱', '送', '钱'],
+    v: ['别乱花。留着。', '东西别寄，我不收。', '钱用自己身上，别给我。']
+  },
+  {
+    k: ['谢谢', '感谢', '辛苦', '写了好多', '长篇', '作文'],
+    v: ['字太多，我挑一句看。', '写了这么多，累不累。', '看完了。挑不出错。']
+  },
+  {
+    k: ['在吗', '你好', '认识', '谁', '嗨'],
+    v: ['在。说吧。', '谁啊。有事说事。', '不认识你，也能说。']
   }
 ];
-const REPLY_FALLBACK = ['看到了。', '字太多，看了半句。', '……挂那儿吧。', '你是谁。'];
-function replyFor(text) {
+const REPLY_FALLBACK = ['看到了。', '说吧，我听着。', '……挂那儿吧。', '嗯，记着了。'];function replyFor(text) {
   const s = (text || '').toLowerCase();
   let hit = null;
   for (const b of REPLY_BANK) {
@@ -2769,6 +2780,70 @@ async function cbAdd(w) {
     noteStatus(r);
     return r.ok || r.status === 409;
   } catch (e) { return false; }
+}
+
+/* ---------- 回签 AI：隐藏接口 ----------
+   默认走本地规则回复，一个 token 都不花；
+   只有带暗号打开（?rkey=你的暗号 或 #reply）才走 AI。
+   模型 key 只存在云函数里，页面里没有 key，别人偷不到也刷不动。 */
+const REPLY_AI = (function () {
+  let code = '';
+  try {
+    const q = new URLSearchParams(location.search);
+    code = q.get('rkey') || q.get('key') || '';
+    if (code) localStorage.setItem('shiluo_rkey', code);
+    else if (location.hash === '#reply' || location.hash === '#ai') code = localStorage.getItem('shiluo_rkey') || '';
+  } catch (e) { }
+  return { on: !!code, code: code };
+})();
+const REPLY_ACACHE = 'shiluo_reply_ai';
+function replyAiCache() {
+  try { return JSON.parse(localStorage.getItem(REPLY_ACACHE) || '{}') || {}; } catch (e) { return {}; }
+}
+function replyAiSave(obj) {
+  try {
+    const ks = Object.keys(obj);
+    if (ks.length > 200) ks.slice(0, ks.length - 200).forEach(k => { delete obj[k]; });
+    localStorage.setItem(REPLY_ACACHE, JSON.stringify(obj));
+  } catch (e) { }
+}
+/* 同一张签只花一次 token：命中缓存直接用；fresh=true 才重新生成 */
+async function aiReply(wish, fresh) {
+  if (!REPLY_AI.on) return null;
+  const txt = String((wish && wish.text) || '').slice(0, 48);
+  if (!txt) return null;
+  const ck = String((wish && wish.id) || txt);
+  const cache = replyAiCache();
+  if (!fresh && cache[ck] && cache[ck].line) return cache[ck];
+  try {
+    const r = await fetchT(CB_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+      body: JSON.stringify({
+        act: 'reply', text: txt,
+        name: String((wish && wish.name) || '').slice(0, 12),
+        k: REPLY_AI.code
+      })
+    }, 20000);
+    if (!r.ok) return null;
+    const j = await r.json();
+    if (!j || !j.ok || !j.line) return null;
+    const out = { who: '时洛', line: String(j.line).slice(0, 40) };
+    cache[ck] = out;
+    replyAiSave(cache);
+    return out;
+  } catch (e) { return null; }
+}
+/* 换一句：把桌上这张回签原地改写，署名跟着角色换 */
+function setReplySay(card, line, who) {
+  if (!card || !line) return;
+  const tex = makeTagTexture(line, who || '时洛');
+  if (card.tex) card.tex.dispose();
+  card.tex = tex;
+  card.mat.map = tex;
+  card.mat.emissiveMap = tex;
+  card.mat.needsUpdate = true;
+  card.say = line;
 }
 
 /* 读整本：索引 → 逐页读 → 按 id 去重 */
@@ -3257,7 +3332,13 @@ function dropReplyCard(wish) {
   grp.position.y += 0.46;
   grp.rotation.set(-0.35, 0.30, 0.55);
   scene.add(grp);
-  replyCard = { grp, card, mat, tex, hit: pad, t: 0, dur: 0.9, say };
+  replyCard = { grp, card, mat, tex, hit: pad, t: 0, dur: 0.9, say, wish: wish || null };
+  if (REPLY_AI.on) {
+    const me = replyCard;
+    aiReply(wish).then(r => {
+      if (r && replyCard === me && me.say === say) setReplySay(me, r.line, r.who);
+    });
+  }
   return replyCard;
 }
 function updateReplyCard(dt) {
@@ -3403,12 +3484,30 @@ function openReply(wish) {
   } else {
     if (rb) rb.textContent = replyFor(wish && wish.text);
     if (nx) nx.style.display = '';
+    if (REPLY_AI.on) {
+      const mineId = (wish && wish.id) || '';
+      aiReply(wish).then(r => {
+        if (!r || !curWish || String(curWish.id || '') !== mineId) return;
+        const el = document.getElementById('rbReply');
+        if (el) el.textContent = r.line;
+      });
+    }
   }
   updateWishTip();
   box.classList.add('show');
 }
 function nextReply() {
   if (!curWish) return;
+  const w = curWish;
+  if (REPLY_AI.on) {
+    aiReply(w, true).then(r => {
+      if (!r || !curWish || String(curWish.id || '') !== String(w.id || '')) return;
+      const el = document.getElementById('rbReply');
+      if (el) el.textContent = r.line;
+      if (replyCard && replyCard.wish && String(replyCard.wish.id || '') === String(w.id || '')) setReplySay(replyCard, r.line, r.who);
+    });
+    return;
+  }
   document.getElementById('rbReply').textContent = replyFor(curWish && curWish.text);
 }
 function closeReply() {
