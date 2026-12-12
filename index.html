@@ -2583,47 +2583,46 @@ const TREE = { group: null, pivots: [], hit: [], top: 1.6 };
 /* 时洛会怎么回 —— 只回网友读者真正留下来那张签（傲娇、嘴硬但护短、会管人） */
 const REPLY_BANK = [
   {
-    k: ['生日', '快乐', '生快', 'happy', '生辰', '长大'],
-    v: ['行了。蛋糕我自己切。', '知道了，记着呢。', '生日而已，别搞得比我还忙。', '行，这天归我。']
+    k: ['生日', '快乐', '生快', '生辰', '长大'],
+    v: ['行吧，蛋糕我切了。你那块留着。', '知道了。今天这日子我记着。', '生日就生日。你字写得还行。']
   },
   {
     k: ['时神', '厉害', '帅', '强', '粉丝', '喜欢', '爱你', '老公', '嫁', '娶', '心动', '表白'],
-    v: ['少吹。你那分段先打上来。', '喜欢可以，别送东西，钱留着。', '想什么呢。先把比赛看完。', '夸两句就够了，我听着还行。']
+    v: ['夸就夸，别写小作文。', '这话我收下了。', '喜欢我的人不少，你在里面。', '别闹。回去把比赛看完。']
   },
   {
     k: ['队长', '余邃', '久久', '在一起', '磕', 'cp'],
-    v: ['磕就磕，别@我。', '他在旁边，你问他去。', '嗯。他挺好，我也没打算换。', '我俩的事，不用你操心。']
+    v: ['他在楼下等我。你们比我还上心。', '在旁边。刚催我吹蜡烛。', '今天的蛋糕他先切的。', '知道了。你们惦记比我多。']
   },
   {
-    k: ['赢', '冠军', '决赛', '八强', '夺冠', 'mvp', '第一', '比赛'],
-    v: ['冠军不是喊出来的。', '回放自己看，别问我。', '行不行开赛看，说早了没意思。', '赢了再说，先别吹我。']
+    k: ['赢', '冠军', '决赛', '八强', '夺冠', 'mvp', '第一', '比赛', '突击'],
+    v: ['第一是打出来的。下把我打给你看。', '这把我打得烂。下把看回来。', '技术问我可以，别瞎猜。', '赢了再说。现在说早了。']
   },
   {
     k: ['手', '伤', '熬夜', '睡', '身体', '健康', '胃', '累', '几点', '饭'],
-    v: ['敷过了。你也早点睡。', '几点了。去睡，我这边收了。', '吃了。柠檬茶碍着你了。', '手没事。真疼我会说。']
+    v: ['手没事。真疼我会停。', '几点了。你先睡。', '吃了。别操心我。', '累是累。今晚不加练。']
   },
   {
     k: ['菜', '垃圾', '滚', '丑', '讨厌', '拉了', '不行'],
-    v: ['我菜。你上来打一把？', '骂得对，那把是我菜。', 'ID记下了。', '就这？继续说，我听着。']
+    v: ['那把我打得烂。下把看回来。', '这词我不爱听。签我留着了。', '骂两句我听着。别骂别人。']
   },
   {
     k: ['抽', '翻牌', '看我', '选我', '求'],
-    v: ['翻了。就这样。', '抽你干嘛，字写得还行。', '算你运气好。', '排队，前面还有人。']
+    v: ['翻了。字写得还行。', '排队也行。签我一本本看。', '算你运气好。']
   },
   {
     k: ['礼物', '寄', '花钱', '送', '钱'],
-    v: ['别乱花。留着。', '东西别寄，我不收。', '钱用自己身上，别给我。']
+    v: ['别寄。钱自己留着。', '心意收到。东西退回去。', '别给我买东西。攒着。']
   },
   {
     k: ['谢谢', '感谢', '辛苦', '写了好多', '长篇', '作文'],
-    v: ['字太多，我挑一句看。', '写了这么多，累不累。', '看完了。挑不出错。']
+    v: ['这么长。就记一句：你说的我看见了。', '写了这么多。我看完了。', '字多。后背疼不疼。']
   },
   {
     k: ['在吗', '你好', '认识', '谁', '嗨'],
-    v: ['在。说吧。', '谁啊。有事说事。', '不认识你，也能说。']
+    v: ['在。说吧。', '行，你说。', '不认识也能说。']
   }
-];
-const REPLY_FALLBACK = ['看到了。', '说吧，我听着。', '……挂那儿吧。', '嗯，记着了。'];function replyFor(text) {
+];const REPLY_FALLBACK = ['看到了。', '我在。你说。', '嗯，记着了。', '签我收着了。'];function replyFor(text) {
   const s = (text || '').toLowerCase();
   let hit = null;
   for (const b of REPLY_BANK) {
@@ -2784,7 +2783,7 @@ function aiApply(id, out) {
   const ck = String(id || '');
   if (!ck || !out) return;
   const c = replyAiCache();
-  c[ck] = out;
+  c[ck] = Object.assign({}, out, { from: out.from || 'ai' });
   replyAiSave(c);
   try {
     fetchT(CB_URL, {
@@ -2808,9 +2807,12 @@ function aiApply(id, out) {
 }
 function aiFallback(it) {
   if (!it || !it.id) return;
+  const c = replyAiCache();
+  const prev = c[String(it.id)] || null;
+  if (prev && prev.line && prev.from !== 'bank') return;
   const line = replyFor(it.text);
   if (!line) return;
-  aiApply(it.id, { who: '时洛', line: line });
+  aiApply(it.id, { who: '时洛', line: line, from: 'bank', r: ((prev && prev.r) || 0) + 1 });
 }function aiEnqueue(wish) {
   const id = String((wish && wish.id) || (wish && wish.text) || '').slice(0, 80);
   if (!id) return;
@@ -2833,7 +2835,7 @@ async function aiPump() {
   try {
     const it = q[0];
     const cache = replyAiCache();
-    if (cache[it.id] && cache[it.id].line) {
+    if (cache[it.id] && cache[it.id].line && cache[it.id].from !== 'bank') {
       q.shift(); replyQueueWrite(q); return;
     }
     const out = await aiOnce(it);
@@ -2842,7 +2844,7 @@ async function aiPump() {
       q.shift(); replyQueueWrite(q); return;
     }
     it.tries = (it.tries || 0) + 1;
-    if (it.tries >= 40) { aiFallback(it); q.shift(); } else q[0] = it;
+    if (it.tries >= 120) { aiFallback(it); q.shift(); } else q[0] = it;
     replyQueueWrite(q);
   } finally { aiBusy = false; }
 }
@@ -2851,7 +2853,7 @@ setInterval(function () {
     if (document.visibilityState === 'hidden') return;
     aiPump();
   } catch (e) { }
-}, 2000);
+}, 5000);
 /* 主路径：缓存 → 快试两次 → 没赶上就排队（页面照常往下走，不等） */
 async function aiReply(wish, fresh) {
   if (!REPLY_AI.on) return null;
@@ -2859,7 +2861,7 @@ async function aiReply(wish, fresh) {
   if (!txt) return null;
   const ck = String((wish && wish.id) || txt);
   const cache = replyAiCache();
-  if (!fresh && cache[ck] && cache[ck].line) return cache[ck];
+  if (!fresh && cache[ck] && cache[ck].line && cache[ck].from !== 'bank') return cache[ck];
   for (let attempt = 0; attempt < 2; attempt++) {
     const out = await aiOnce(wish);
     if (out) { aiApply(ck, out); return out; }
@@ -3521,6 +3523,7 @@ function openReply(wish) {
   const isMine = !!wid && myIds().indexOf(wid) >= 0;
   const cloudReply = String((wish && wish.reply) || '').trim();
   const c0 = REPLY_AI.on ? replyAiCache()[wid] : null;
+  const cAi = (c0 && c0.line && c0.from !== 'bank') ? c0.line : '';
   if (wish && wish.preset) {
     if (rb) rb.textContent = '这张是队友留的，没有回签。';
     if (nx) nx.style.display = 'none';
@@ -3528,7 +3531,7 @@ function openReply(wish) {
     if (rb) rb.textContent = '这张是别人留的，回签只落在你自己写的那张上。';
     if (nx) nx.style.display = 'none';
   } else {
-    if (rb) rb.textContent = cloudReply || ((c0 && c0.line) ? c0.line : (REPLY_AI.on ? '正在回复中…' : replyFor(wish && wish.text)));
+    if (rb) rb.textContent = cloudReply || cAi || (REPLY_AI.on ? '正在回复中…' : replyFor(wish && wish.text));
     if (nx) nx.style.display = '';
     if (REPLY_AI.on && !cloudReply) {
       aiReply(wish).then(r => {
