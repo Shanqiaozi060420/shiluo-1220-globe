@@ -2661,70 +2661,16 @@ function wishClean(arr) {
   if (!Array.isArray(arr)) return null;
   return arr
     .filter(w => w && w.text)
-    .map(w => ({
-      id: String(w.id || ('w' + Math.random().toString(36).slice(2))),
-      text: String(w.text).slice(0, 48),
-      name: String(w.name || '路过的网友').slice(0, 12),
-      ts: Number(w.ts || 0)
-    }));
-}
-
-let SERVER_OK = true;
-let LIMIT_UNTIL = 0;
-let PRIMARY_DOWN = false;
-
-async function fetchT(url, opt, ms) {
-  const c = new AbortController();
-  const id = setTimeout(() => c.abort(), ms || 8000);
-  try { return await fetch(url, Object.assign({ signal: c.signal }, opt || {})); }
-  finally { clearTimeout(id); }
-}
-
-function bust(url) {
-  return url + (url.indexOf('?') >= 0 ? '&' : '?') + 't=' + Date.now() + '&r=' + ((Math.random() * 1e6) | 0);
-}
-
-function quotaLeft() { return Date.now() >= LIMIT_UNTIL; }
-
-function noteStatus(res) {
-  if (res && (res.status === 429 || res.status === 405)) LIMIT_UNTIL = Date.now() + 15 * 60000;
-}
-
-function pageBytes(list) {
-  try { return new TextEncoder().encode(JSON.stringify({ wishes: list })).length; }
-  catch (e) { return JSON.stringify({ wishes: list }).length; }
-}
-
-async function readObj(url, ms) {
-  if (!quotaLeft()) return null;
-  try {
-    const r = await fetchT(bust(url), { cache: 'no-store' }, ms || 6500);
-    noteStatus(r);
-    if (!r.ok) return null;
-    return await r.json();
-  } catch (e) { return null; }
-}
-
-async function writeObj(url, body, ms) {
-  if (!quotaLeft()) return false;
-  try {
-    const r = await fetchT(url, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
-    }, ms || 8000);
-    noteStatus(r);
-    return r.ok;
-  } catch (e) { return false; }
-}
-
-async function readIndex() {
-  const j = await readObj(WISH_IDX);
-  if (!j || !j.data || !Array.isArray(j.data.pages)) return null;
-  return j.data.pages.map(String).filter(x => x);
-}
-async function writeIndex(pages) {
-  return writeObj(WISH_IDX, { name: 'shiluo1220wishes_idx', data: { pages: pages } });
+    .map(w => {
+      const o = {
+        id: String(w.id || ('w' + Math.random().toString(36).slice(2))),
+        text: String(w.text).slice(0, 48),
+        name: String(w.name || '路过的网友').slice(0, 12),
+        ts: Number(w.ts || 0)
+      };
+      if (w.reply) o.reply = String(w.reply).slice(0, 60);
+      return o;
+    });
 }
 async function readPage(id) {
   const j = await readObj(OAPI + id);
@@ -2840,6 +2786,18 @@ function aiApply(id, out) {
   const c = replyAiCache();
   c[ck] = out;
   replyAiSave(c);
+  try {
+    fetchT(CB_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+      body: JSON.stringify({ act: 'save', id: ck, line: out.line })
+    }, 12000).catch(function () { });
+  } catch (e) { }
+  try {
+    const wc = (typeof Wishes !== 'undefined' && Wishes.cache) ? Wishes.cache.filter(function (w) { return String(w.id || '') === ck; })[0] : null;
+    if (wc) wc.reply = out.line;
+    if (curWish && String(curWish.id || '') === ck) curWish.reply = out.line;
+  } catch (e) { }
   if (typeof replyCard !== 'undefined' && replyCard && replyCard.wish &&
     String(replyCard.wish.id || '') === ck) setReplySay(replyCard, out.line, out.who);
   if (typeof curWish !== 'undefined' && curWish &&
@@ -3559,19 +3517,22 @@ function openReply(wish) {
   document.getElementById('rbWish').textContent = wish.text || '';
   const rb = document.getElementById('rbReply');
   const nx = document.getElementById('rbNext');
-  if (wish && (wish.preset || !wish.mine)) {
-    if (rb) rb.textContent = wish.preset ? '这张是队友留的，没有回签。' : '这张是别人留的，回签只落在你自己写的那张上。';
+  const wid = String((wish && wish.id) || '');
+  const isMine = !!wid && myIds().indexOf(wid) >= 0;
+  const cloudReply = String((wish && wish.reply) || '').trim();
+  const c0 = REPLY_AI.on ? replyAiCache()[wid] : null;
+  if (wish && wish.preset) {
+    if (rb) rb.textContent = '这张是队友留的，没有回签。';
+    if (nx) nx.style.display = 'none';
+  } else if (!isMine && !cloudReply) {
+    if (rb) rb.textContent = '这张是别人留的，回签只落在你自己写的那张上。';
     if (nx) nx.style.display = 'none';
   } else {
-    if (rb) {
-      const c0 = REPLY_AI.on ? replyAiCache()[String((wish && wish.id) || '')] : null;
-      rb.textContent = (c0 && c0.line) ? c0.line : (REPLY_AI.on ? '正在回复中…' : replyFor(wish && wish.text));
-    }
+    if (rb) rb.textContent = cloudReply || ((c0 && c0.line) ? c0.line : (REPLY_AI.on ? '正在回复中…' : replyFor(wish && wish.text)));
     if (nx) nx.style.display = '';
-    if (REPLY_AI.on) {
-      const mineId = (wish && wish.id) || '';
+    if (REPLY_AI.on && !cloudReply) {
       aiReply(wish).then(r => {
-        if (!r || !curWish || String(curWish.id || '') !== mineId) return;
+        if (!r || !curWish || String(curWish.id || '') !== wid) return;
         const el = document.getElementById('rbReply');
         if (el) el.textContent = r.line;
       });
@@ -3579,8 +3540,7 @@ function openReply(wish) {
   }
   updateWishTip();
   box.classList.add('show');
-}
-function nextReply() {
+}function nextReply() {
   if (!curWish) return;
   const w = curWish;
   if (REPLY_AI.on) {
