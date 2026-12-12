@@ -2787,16 +2787,14 @@ async function cbAdd(w) {
    只有带暗号打开（?rkey=你的暗号 或 #reply）才走 AI。
    模型 key 只存在云函数里，页面里没有 key，别人偷不到也刷不动。 */
 const REPLY_AI = (function () {
-  let code = '';
+  let code = 'open';
   try {
     const q = new URLSearchParams(location.search);
-    code = q.get('rkey') || q.get('key') || '';
-    if (code) localStorage.setItem('shiluo_rkey', code);
-    else if (location.hash === '#reply' || location.hash === '#ai') code = localStorage.getItem('shiluo_rkey') || '';
+    code = q.get('rkey') || q.get('key') || 'open';
+    if (code && code !== 'open') localStorage.setItem('shiluo_rkey', code);
   } catch (e) { }
-  return { on: !!code, code: code };
-})();
-const REPLY_ACACHE = 'shiluo_reply_ai';
+  return { on: true, code: code };
+})();const REPLY_ACACHE = 'shiluo_reply_ai';
 function replyAiCache() {
   try { return JSON.parse(localStorage.getItem(REPLY_ACACHE) || '{}') || {}; } catch (e) { return {}; }
 }
