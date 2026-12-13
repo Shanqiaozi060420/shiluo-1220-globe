@@ -2727,6 +2727,17 @@ async function cbAdd(w) {
   } catch (e) { return false; }
 }
 
+/* 本地缓存的整本签册：网络回来之前先拿它顶上首屏，读不到就返回 null */
+function cachedRemote() {
+  try {
+    const raw = localStorage.getItem(PULL_KEY);
+    if (!raw) return null;
+    const j = JSON.parse(raw);
+    if (!j || !Array.isArray(j.list) || !j.list.length) return null;
+    return wishClean(j.list);
+  } catch (e) { return null; }
+}
+
 /* ---------- 回签 AI：每条留言都真调一次模型 ----------
    单次请求受云函数 3 秒上限约束，超时只算"没赶上"，不算失败；
    没赶上的自动进队列，页面空闲时一遍遍补，直到拿到回签为止。
