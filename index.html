@@ -3064,6 +3064,30 @@ const Wishes = {
     if (cached) {
       this.cache = wishMerge(cached, this.readMine());
       this.flush();
+      /* 首屏先用缓存顶上；后台再拉一次云端，把回签（reply）补进现有条目。
+         缓存里的老条目没有 reply，只靠缓存会导致已回过的签永远显示"正在回复中"、
+         并且重复烧 token，所以必须在这里打补丁。 */
+      const self = this;
+      wishPullAll().then(remote => {
+        if (!remote || !remote.length) return;
+        const byId = {};
+        remote.forEach(w => { if (w && w.id) byId[String(w.id)] = w; });
+        let changed = false;
+        self.cache.forEach(w => {
+          if (!w || !w.id) return;
+          const r = byId[String(w.id)];
+          if (!r) return;
+          if (r.reply && r.reply !== w.reply) { w.reply = r.reply; changed = true; }
+        });
+        if (!changed) return;
+        try { localStorage.setItem(PULL_KEY, JSON.stringify({ ts: Date.now(), list: wishClean(remote) })); } catch (e) { }
+        try { refreshTags(false); } catch (e) { }
+        try {
+          const bp = document.getElementById('bookPanel');
+          if (bp && bp.classList.contains('show') && typeof renderBook === 'function') renderBook();
+        } catch (e) { }
+        try { warmReplies(); } catch (e) { }
+      }).catch(() => { });
       return this.cache;
     }
     const remote = await wishPullAll();
