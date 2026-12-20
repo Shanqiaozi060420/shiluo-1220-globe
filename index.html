@@ -2695,6 +2695,25 @@ async function makePage() {
 }
 
 /* ---------- 腾讯云开发（CloudBase 网关代理，正式库） ---------- */
+/* 带超时的 fetch：超时就 reject，交给调用方 catch。
+   云函数有 3 秒硬锁，客户端给足余量；不设超时会让整条链路一起卡住。 */
+function fetchT(url, opt, ms) {
+  const o = Object.assign({}, opt || {});
+  let ctrl = null;
+  try { ctrl = new AbortController(); } catch (e) { ctrl = null; }
+  if (ctrl) o.signal = ctrl.signal;
+  const p = fetch(url, o);
+  if (!ctrl) return p;
+  return new Promise((res, rej) => {
+    const t = setTimeout(() => { try { ctrl.abort(); } catch (e) { } rej(new Error('timeout')); }, ms || 12000);
+    p.then(r => { clearTimeout(t); res(r); }, e => { clearTimeout(t); rej(e); });
+  });
+}
+/* 服务端可达性标记：写成功/读到数据后置真，界面提示用 */
+let SERVER_OK = false;
+function noteStatus(r) {
+  try { if (r && (r.ok || r.status === 409)) SERVER_OK = true; } catch (e) { }
+}
 const CB_URL = 'https://shiluo1220-d1gu635r26f22591f-1494525718.ap-shanghai.app.tcloudbase.com/wish';
 function cbReady() { return !!CB_URL; }
 async function cbPull() {
