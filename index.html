@@ -2769,10 +2769,25 @@ function replyQueueRead() {
 function replyQueueWrite(arr) {
   try { localStorage.setItem(REPLY_QKEY, JSON.stringify(arr.slice(-120))); } catch (e) { }
 }
+/* 已经在别处用过的说法，传给云函数让它换角度，避免几十条签撞同一句 */
+function recentReplies(exceptId) {
+  const out = [];
+  const push = (r) => { r = String(r || '').trim(); if (r && out.indexOf(r) < 0) out.push(r); };
+  try {
+    const all = (typeof Wishes !== 'undefined' && Wishes.cache) ? Wishes.cache : [];
+    all.forEach(w => { if (w && String(w.id || '') !== exceptId) push(w.reply); });
+  } catch (e) { }
+  try {
+    const c = replyAiCache();
+    Object.keys(c).forEach(k => { if (k !== exceptId) push(c[k] && c[k].line); });
+  } catch (e) { }
+  return out.slice(-10);
+}
 /* 一次请求只干一件事：不管成功失败都必须尽快返回，绝不拖到页面卡住 */
 async function aiOnce(wish) {
   const txt = String((wish && wish.text) || '').slice(0, 48);
   if (!txt) return null;
+  const wid = String((wish && wish.id) || '');
   try {
     const r = await fetchT(CB_URL, {
       method: 'POST',
@@ -2780,6 +2795,8 @@ async function aiOnce(wish) {
       body: JSON.stringify({
         act: 'reply', text: txt,
         name: String((wish && wish.name) || '').slice(0, 12),
+        id: wid,
+        used: recentReplies(wid),
         k: 'open'
       })
     }, 20000);
@@ -2864,7 +2881,24 @@ setInterval(function () {
     if (document.visibilityState === 'hidden') return;
     aiPump();
   } catch (e) { }
-}, 5000);
+}, 3000);
+/* 把所有还没回签的签都排进队列，慢慢补齐、逐条落库 */
+function warmReplies() {
+  if (!REPLY_AI.on) return;
+  try {
+    const all = (typeof Wishes !== 'undefined' && Wishes.cache) ? Wishes.cache : [];
+    const cache = replyAiCache();
+    let n = 0;
+    all.forEach(w => {
+      if (!w || w.preset || !w.id) return;
+      if (String(w.reply || '').trim()) return;
+      const c = cache[String(w.id)];
+      if (c && c.line && c.from !== 'bank') return;
+      aiEnqueue(w); n++;
+    });
+    return n;
+  } catch (e) { return 0; }
+}
 /* 主路径：缓存 → 快试两次 → 没赶上就排队（页面照常往下走，不等） */
 async function aiReply(wish, fresh) {
   if (!REPLY_AI.on) return null;
@@ -3236,7 +3270,7 @@ function buildTree() {
     if (!Wishes.cache.length) Wishes.cache = wishMerge(cachedRemote() || [], Wishes.readMine());
   } catch (e) { }
   try { refreshTags(false); updateWishTip(); } catch (e) { }
-  Wishes.list().then(() => { refreshTags(false); updateWishTip(); })
+  Wishes.list().then(() => { refreshTags(false); updateWishTip(); warmReplies(); })
     .catch(() => { try { refreshTags(false); updateWishTip(); } catch (e) { } });
 }
 
@@ -3531,15 +3565,11 @@ function openReply(wish) {
   const rb = document.getElementById('rbReply');
   const nx = document.getElementById('rbNext');
   const wid = String((wish && wish.id) || '');
-  const isMine = !!wid && myIds().indexOf(wid) >= 0;
   const cloudReply = String((wish && wish.reply) || '').trim();
   const c0 = REPLY_AI.on ? replyAiCache()[wid] : null;
-  const cAi = (c0 && c0.line && c0.from !== 'bank') ? c0.line : '';
+  const cAi = (c0 && c0.line) ? c0.line : '';
   if (wish && wish.preset) {
     if (rb) rb.textContent = '这张是队友留的，没有回签。';
-    if (nx) nx.style.display = 'none';
-  } else if (!isMine && !cloudReply) {
-    if (rb) rb.textContent = '这张是别人留的，回签只落在你自己写的那张上。';
     if (nx) nx.style.display = 'none';
   } else {
     if (rb) rb.textContent = cloudReply || cAi || (REPLY_AI.on ? '正在回复中…' : replyFor(wish && wish.text));
@@ -3709,7 +3739,8 @@ function renderBook() {
 }
 function openBook() {
   renderBook();
-  Wishes.refresh().then(ok => { if (ok) renderBook(); });
+  Wishes.refresh().then(ok => { if (ok) { renderBook(); warmReplies(); } });
+  warmReplies();
   closeReply();
   const bp = document.getElementById('bookPanel');
   if (bp) bp.classList.add('show');
