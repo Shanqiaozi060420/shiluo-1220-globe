@@ -2885,6 +2885,11 @@ async function aiPump() {
     if (cache[it.id] && cache[it.id].line && cache[it.id].from !== 'bank') {
       q.shift(); replyQueueWrite(q); return;
     }
+    /* 云端已经有回签了就出队：不许重新生成再盖掉已经落库的那句 */
+    try {
+      const w0 = (typeof Wishes !== 'undefined' && Wishes.cache) ? Wishes.cache.filter(function (w) { return String(w.id || '') === String(it.id); })[0] : null;
+      if (w0 && String(w0.reply || '').trim()) { q.shift(); replyQueueWrite(q); return; }
+    } catch (e) { }
     const out = await aiOnce(it);
     if (out) {
       aiApply(it.id, out);
